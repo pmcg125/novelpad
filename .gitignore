@@ -27,6 +27,10 @@ coverage/
 # 上游源码（shell 构建时拉取）
 shell/vscode/
 
+# CodeGraph 索引（本地生成，约 10MB，可随时重建：codegraph init）
+# 不进仓库有两个原因：体积大、且随代码变动需要重建，提交它没有意义
+.codegraph/
+
 # 环境变量（含密钥）
 .env
 .env.local
