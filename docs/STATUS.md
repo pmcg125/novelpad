@@ -4,8 +4,8 @@
 > [PLAN.md](./PLAN.md)、[PLAN-UI.md](./PLAN-UI.md)、[PLAN-VERSIONING.md](./PLAN-VERSIONING.md)、
 > [DESIGN.md](./DESIGN.md)。
 >
-> 快照时间：**2026-11-28 22:00（+08:00）**
-> 代码基线：`main@8d6926e`
+> 快照时间：**2026-11-29 00:20（+08:00）**
+> 代码基线：`main@6395226`（工作区含未提交的右侧 Copilot 聊天面板）
 > 本期范围：**Windows MVP**（linux / macos 暂停）
 >
 > 相关文档：[INDEX](./INDEX.md)（文档入口）、[HANDOFF](./HANDOFF.md)（交接）、
@@ -128,16 +128,51 @@ gulp 之前应用、checksums 在编译之后计算，不会有这个提示（�
 
 | 操作 | 入口 |
 |---|---|
+| **聊天面板（右侧常驻）** | `Ctrl+Alt+C` / 命令「Novel Copilot 聊天」/ 右键「Novel Copilot 聊天」 |
 | 续写（直接） | `Alt+\` |
 | 续写（带要求） | `Alt+Shift+\` |
-| 润色 / 扩写 / 缩写 / 换视角 / 口语化 | 选中文字 → 灯泡 / 命令 |
-| 问问设定 | 命令「Copilot 问问设定」 |
+| 润色 / 扩写 / 缩写 / 换视角 / 口语化 | 选中文字 → 重构菜单（`Ctrl+Shift+R`）→ Rewrite |
+| 问选中内容 | 选中文字 → 右键「问 Copilot 关于选中内容」 |
+| 问问设定（一次性） | 命令「Copilot 问问设定」 |
 | 生成角色卡 | Problems 灯泡 → 根据正文生成 YAML 草稿 |
 | 查看上次思考 | 命令「查看上次思考过程」 |
 
 - 推理过程用小说家口吻显示，续写完成后状态栏可点开。
 - API Key 存 SecretStorage，不进 `settings.json`。
 - 默认 provider `custom`（`127.0.0.1:8788/v1`），模型 `deepseek-v4.1-flash`。
+
+#### 3.2.1 聊天面板（2026-11-29 新增）
+
+右侧常驻 Webview 面板，作者边写边和 Copilot 聊这本书。
+
+| 维度 | 实现 |
+|---|---|
+| 形态 | `createWebviewPanel(ViewColumn.Beside)`，`retainContextWhenHidden`，单例复用 |
+| 为什么不是右侧辅助栏视图 | 基线 1.85 的扩展 API 不认 `secondaryBar`（`viewsExtensionPoint.ts` 里 0 处，d.ts 连 `ViewContainerLocation` 都没有，1.90 才转正）；只能走 Beside 面板 |
+| 流式 | `LLMProvider.streamEvents`（本次提到接口）同时产出 reasoning + content，气泡上方实时显示「✎ 在想」批注 |
+| 接地 | system 注入 `assembleContext`（书名/章节/出场人物/当前章结尾）+ `collectFacts`（设定事实），无依据即答「设定里没提到」，不编造 |
+| 多轮 | 内存级 history，最多留 12 轮；清空按钮重置；面板关闭即清 |
+| 采纳 | 每条回答「插入正文」走 `editor.edit` + `version.markAI`（与续写一致，进 AI 分账） |
+| 停止 / 换 Key | 生成中按钮变「停止」（AbortController）；未配 Key 顶部黄条 + 错误气泡带「配置 Key」 |
+| 入口 | 命令 4 条（chat/chatToggle/chatClose/askAbout）+ `Ctrl+Alt+C` + 编辑器右键 2 项；图谱「问 Copilot」改为带角色名调起（修了上轮「丢名字」缺口） |
+
+实测（真产物 + CDP 探针，全程本地，未触发 CI / 未下载产物，2026-11-29 00:2x）：
+面板渲染、meta 显示书名/模型、4 个建议芯片、输入框可打字；ready 握手使
+「带预置问题新建面板」不丢问题（`hasHandshake: true`）；无 Key 时正确报
+「需要配置 API Key」+ 黄条。
+
+颜色（本地探针 `getComputedStyle` 定论，夜墨）：4 个新变量全部命中 NovelPad
+定义值——`inputValidation-errorBackground` = `rgba(229,88,107,0.15)`、
+`-errorForeground` = `rgb(229,88,107)`、`-warningBackground` =
+`rgba(217,160,74,0.15)`、`inputOption-activeBackground` = `rgb(31,45,40)`。
+停止按钮常态 `rgb(92,184,166)`、stop 态淡红底 + 红字。
+
+> 踩坑：最初用 `--vscode-errorBackground`，`check-themes` 全绿但真机读出来透明
+> ——`errorBackground` 不是上游注册表里的 id（见 LESSONS #24）。改用注册过的
+> `inputValidation.errorBackground` 后探针才命中。
+
+守卫：`verify-chat-html.mjs`（webview 脚本语法 + 消息协议对齐）；`check-themes`
+13/13。两者已接 CI（CI 本次未触发）。
 
 ### 3.3 RAG 与决策
 
@@ -184,34 +219,33 @@ gulp 之前应用、checksums 在编译之后计算，不会有这个提示（�
 | 图谱「问 Copilot」按钮丢了角色名 | webview 发了 `{type:"ask", name}`，宿主只执行命令、忽略 `name`，弹的是空白输入框 |
 | `classifyIngest`（素材归类）core 里有、扩展里没接 | 是个没有入口的能力 |
 
-#### 3.4.2 界面上有没有做？——几乎没有
+#### 3.4.2 界面上有没有做？
 
-**结论：三块 AI 功能在界面上「不可见」。** 入口全是命令面板 +
-快捷键 + 灯泡，没有任何常驻、可发现的界面元素。
+**2026-11-29 更新：加了右侧聊天面板后，「不可见」不再成立。** Copilot
+现在有一个常驻、可发现的界面入口（`Ctrl+Alt+C` / 右键 / 命令）。RAG 与
+决策仍是「命令面板级」，没有常驻界面。
 
-| 界面位置 | 有没有 AI 入口 |
+| 界面位置 | AI 入口 |
 |---|---|
-| 活动栏 NovelPad 容器 | **无**。5 个视图：章节 / 设定 / 图谱 / 批注 / 支线 |
-| 书房（`views/studio.ts`） | **无**。按钮只有：看时间线 / 写新一章 / 字数明细 / 看人物关系 / 云端备份 / 设置 |
-| 编辑器右键菜单 | **无**。只有批注两项（`addComment` / `addSuggestion`） |
-| 聊天面板 `@novelpad` | **无**。`chatParticipants` 贡献点不存在 |
-| 内联补全（灰字） | **无**。一处 `InlineCompletionItemProvider` 都没有 |
-| 状态栏 | 只在**运行中/刚结束**临时出现（思考中… / 批注 N 字 / 索引 N），无常驻入口 |
-| 命令面板 | 17 条 AI 命令（9 Copilot + 2 RAG + 4 决策 + 2 图谱） |
-| 快捷键 | `Alt+\` 续写、`Alt+Shift+\` 带要求续写 |
-| 灯泡（Code Action） | **在「重构」里，不在快速修复里**：选中 ≥4 字 → `Ctrl+Shift+R` → Rewrite → 润色 / 扩写 / 缩写 / 换视角 / 口语化（5 项）。`Ctrl+.` 是空的，因为 kind 是 `RefactorRewrite` 不是 `QuickFix` || 独立面板 | 4 个 webview：思考过程 / 问答 / 裁决 / 图谱 |
-
-也就是说：**新用户装上之后，界面上看不出这里有 AI。** 他必须事先知道
-`Alt+\`，或者去命令面板搜「Copilot」才发现。唯一「能自己撞到」的入口是
-右键 → 重构 → Rewrite，而普通人不会去点那里。
+| **右侧聊天面板** | **有（新）**：常驻 Webview，`Ctrl+Alt+C` / 右键「Novel Copilot 聊天」/ 命令 |
+| 活动栏 NovelPad 容器 | 无独立视图（聊天是编辑器侧 Beside 面板，不占活动栏） |
+| 书房（`views/studio.ts`） | 无。按钮：看时间线 / 写新一章 / 字数明细 / 看人物关系 / 云端备份 / 设置 |
+| 编辑器右键菜单 | **有（新）**：「问 Copilot 关于选中内容」「Novel Copilot 聊天」（除批注两项外） |
+| 聊天面板 `@novelpad`（上游 Chat） | 无。`chatParticipants` 在 1.85 不存在，改用自己的 Webview 面板 |
+| 内联补全（灰字） | 无。一处 `InlineCompletionItemProvider` 都没有（有意：手动触发更省 token） |
+| 状态栏 | 运行中临时出现（思考中… / 批注 N 字 / 索引 N），无常驻入口 |
+| 命令面板 | 21 条 AI 命令（13 Copilot 含新增 4 + 2 RAG + 4 决策 + 2 图谱） |
+| 快捷键 | `Alt+\` 续写、`Alt+Shift+\` 带要求、`Ctrl+Alt+C` 聊天 |
+| 重构菜单（灯泡） | 选中 ≥4 字 → `Ctrl+Shift+R` → Rewrite → 润色 / 扩写 / 缩写 / 换视角 / 口语化（5 项）。`Ctrl+.` 是空的，因为 kind 是 `RefactorRewrite` 不是 `QuickFix` |
+| 独立面板 | 5 个 webview：聊天 / 思考过程 / 问答 / 裁决 / 图谱 |
 
 与 `PLAN.md` §6.3 的差距（设计里写了、实际没做）：
 
 | PLAN 写的 | 实际 | 差距性质 |
 |---|---|---|
 | 续写走 `InlineCompletionItemProvider` | 命令插入整段文字（`Alt+\`） | 形态不同，不是缺陷——手动触发更省 token，也符合「不打断手感」 |
-| Chat `@novelpad` 带工具（查角色卡 / 列伏笔 / 首出场章节） | 无 | **未做** |
-| `vscode.lm` 适配 | 无 | **未做** |
+| Chat `@novelpad` 带工具 | 右侧聊天面板（Webview），无 `@` 提及 | 1.85 无 `chatParticipants`，用 Webview 自建；工具能力靠 `collectFacts` 接地，非 function-calling |
+| `vscode.lm` 适配 | 无 | **1.85 做不到**（proposed API，1.90 才转正），走 OpenAI 兼容协议 |
 
 `vscode.lm` 那条要特别注意：VS Code 1.85.0 的 `vscode.lm` 还是 proposed API，
 第三方扩展用不了。PLAN 里那条要等上游转正，或者走 OpenAI 兼容协议（现在就是

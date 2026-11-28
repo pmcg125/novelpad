@@ -6,28 +6,46 @@
 > 维护规则：**每个工作环节结束时更新**，尤其是「正在做什么」和「下一步」。
 > 这部分最容易因上下文压缩而丢失。
 
-**最后更新**：2026-11-28 22:10
+**最后更新**：2026-11-29 00:20
 
 ---
 
-## 零、未推送的本地提交
+## 零、当前工作区状态
 
-**`161542b` 已提交但未推送**（用户明确要求，避免触发 35 分钟的 Shell Build）。
+**本轮（右侧 Copilot 聊天面板）改动尚未提交**，按用户「暂不推送」惯例留在本地。
 
-内容：建立文档落地机制（`AGENTS.md` / `docs/INDEX.md` / `docs/LESSONS.md` /
-`docs/HANDOFF.md`）+ `check-docs.mjs` 守卫。
+HEAD 是 `6395226`（docs：真机实测 + 撤销书房误判）。在它之上，工作区有未提交改动：
 
-推送前请注意：这次动了 `shell/**`，**推送会触发一次 Shell Build**。
-如果只想推文档、不想构建，可以先改 `shell-build.yml` 把 `on: push: paths`
-去掉，只保留 `workflow_dispatch` 和 `tags`。
+- 新增：`packages/extension/src/copilot/chat.ts`、`shell/scripts/verify-chat-html.mjs`
+- 改动：core（`llm/provider.ts` 接口、`copilot/prompts.ts` 加 `buildChatMessages`、测试）、
+  extension（`copilot/index.ts`、`views/graph.ts`、`package.json`）、CI（`shell-build.yml`）、
+  文档（STATUS / LESSONS / INDEX / HANDOFF）
 
-**主题默认值修复刚完成，CI 已按用户要求暂停。**
+提交会动 `packages/**` 与 `.github/**`，推送会触发 Shell Build。要不要推、
+要不要先关 `on: push` 触发器，由用户决定。
 
-最后一轮做的事：把平台默认主题从蓝色（`Default Dark Modern`）换成
-宣纸/夜墨，解决「启动时先蓝后夜墨」的闪帧问题。
+### 上一批未推送提交（仍未推）
 
-代码已提交并推送（`8d6926e`），但**未在真实构建产物上验证**——
-用户要求先关掉 CI 节省时间。
+`161542b`（文档落地机制）、`203b52c`（CodeGraph 索引）、`6395226`（界面实测）
+都只在本地。`161542b` 起就动了 `shell/**`，推送即触发 35 分钟构建。
+
+---
+
+## 一、本轮做完的事（右侧 Copilot 聊天面板）
+
+把「界面上看不出有 AI」这个最大缺口补上了。详见 `STATUS.md` §3.2.1。
+
+- **形态**：右侧常驻 Webview 面板（`ViewColumn.Beside`）。1.85 扩展 API 不认
+  `secondaryBar`，无法放进真正的右侧辅助栏，这是当前基线唯一可行方案。
+- **流式 + 推理可见**：把 `streamEvents` 提到 `LLMProvider` 接口，气泡实时显示
+  「✎ 在想」批注。
+- **接地**：复用 `assembleContext` + `collectFacts`，无依据答「设定里没提到」。
+- **采纳进分账**：「插入正文」走 `editor.edit` + `version.markAI`，与续写一致。
+- **入口**：`Ctrl+Alt+C`、右键 2 项、命令 4 条；图谱「问 Copilot」改为带角色名
+  调起（顺手修了上轮查出的「丢名字」缺口）。
+- **验证**：真产物 + CDP 截图确认渲染；ready 握手测试 `hasHandshake: true`；
+  新守卫 `verify-chat-html.mjs` 已接 CI；core 427 / extension 207 全绿。
+
 
 ---
 
@@ -76,12 +94,16 @@ host 页，真正的用户 HTML 在内层 `#active-frame` 里。
 但 9 个 skip 全是真实 API 用例，全仓库没有任何跑过它们的记录。也就是说
 **「M3/M4/M5 ✅」这个结论只建立在 mock 上**。
 
-细表见 `STATUS.md` §3.4.1。四个接线缺口：
+细表见 `STATUS.md` §3.4.1。四个接线缺口（第 4 个本轮已修）：
 
 1. `workspaceId` 缺省 `""` → Rerank 静默降级、决策报错难懂
 2. Provider / Reranker 是 `??=` 缓存 → 改配置要重载窗口
 3. `rag.apiKey` 明文存 settings（Copilot 走 SecretStorage）
-4. 图谱「问 Copilot」丢角色名
+4. ~~图谱「问 Copilot」丢角色名~~ —— **已修**：改为带角色名调起聊天面板
+
+> 聊天面板（`STATUS.md` §3.2.1）让 Copilot 第一次有了常驻可见界面，但
+> **仍未对着真模型跑通过**——无 key 时验证只到「界面 + 握手 + 报错路径」。
+> 真联调仍需要凭据。
 
 最省事的验证路径：本机真要三个 key（LLM / DashScope / workspaceId），
 填好后跑 `NOVLEPAD_LLM_TEST=1 node packages/extension/scripts/e2e.mjs`，
@@ -152,7 +174,7 @@ host 页，真正的用户 HTML 在内层 `#active-frame` 里。
 AGENTS.md              AI 代理工作流程（全局约定在 ~/.config/opencode/AGENTS.md）
 docs/INDEX.md          ← 所有文档的入口，找不到东西先看这个
 docs/STATUS.md         现在做到哪一步（快照，只写现状）
-docs/LESSONS.md        踩过的坑（22 条，含 1 条未解决）
+docs/LESSONS.md        踩过的坑（24 条，#14「书房空白」已撤销为误判）
 docs/HANDOFF.md        本文件
 docs/PLAN.md           产品计划与里程碑
 docs/PLAN-UI.md        界面设计
@@ -168,7 +190,9 @@ docs/DESIGN.md         视觉规范
 
 - [ ] 读 `docs/STATUS.md` 的「当前状态」
 - [ ] 读本文件的「正在做什么」和「下一步」
-- [ ] 读 `docs/LESSONS.md` 的索引，尤其标「未解决」的
+- [ ] 读 `docs/LESSONS.md` 的索引，尤其「静默失效」与「测量失误」两类
+      （#14 书房「DOM 空」实为测错 iframe 层级、#23 嵌在模板字面量里的 JS
+      tsc 查不出——这两个是「我读不到 ≠ 它不存在」的典型）
 - [ ] `git log --oneline -10` 看最近做了什么
 - [ ] `git status` 确认工作区状态（**用户自己的改动不要动**，见 STATUS.md §6.1）
 - [ ] 跑一遍全量守卫确认基线是绿的：

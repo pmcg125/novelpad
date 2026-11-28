@@ -76,6 +76,7 @@
 | `check-css.mjs` | 皮肤选择器在上游真实存在 | **是**（需上游源码） |
 | `check-fonts.mjs` / `check-font-coverage.mjs` | 字体分片完整性 / 字形覆盖 | 是 |
 | `verify-first-run.mjs` | **真机首启动验收**（9 项 CDP 判据） | 是 |
+| `verify-chat-html.mjs` | Copilot 聊天面板 webview 的 HTML 语法 + 消息协议 | 是 |
 | `check-docs.mjs` | 文档链接有效 + 索引完整 | 是 |
 
 ### 测试
