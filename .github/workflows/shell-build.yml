@@ -365,6 +365,11 @@ jobs:
       - name: 检查默认主题名匹配
         run: node shell/scripts/check-theme-defaults-match.mjs
 
+      # 文档链接与索引完整性。找不到的文档等于不存在——上下文压缩后
+      # 没人会想起翻一个不知道存在的东西。
+      - name: 检查文档索引
+        run: node shell/scripts/check-docs.mjs
+
       # 构建闸门：push / tag 事件里没有 inputs，`inputs.gulpBuild != false`
       # 会被 null 的隐式转换判成 true，于是每次 push 都产出空壳却全绿。
       # 这段直接从 workflow 抠 bash 正文跑，改 workflow 不用改这里。

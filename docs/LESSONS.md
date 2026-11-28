@@ -1,0 +1,394 @@
+# 踩坑记录
+
+> **只记「真实发生过」的坑，不写理论。** 每条必须包含：现象、根因、
+> 正确做法、怎么防。
+>
+> 作用：长程开发中同一个坑会被不同的人（或同一个人的不同会话）重复踩。
+> 上下文一压缩，教训就没了。写在这里才留得住。
+>
+> 排序：最近踩的在前。
+
+---
+
+## 索引
+
+| # | 坑 | 类别 |
+|---|---|---|
+| [21](#21-默认主题名差一个字符静默回退蓝色) | 默认主题名差一个字符 → 静默回退蓝色 | 静默失效 |
+| [20](#20-补丁生成器-trimend-吃掉-hunk-尾部的空上下文行) | 补丁生成器 `trimEnd` 吃掉 hunk 尾部空行 | 工具缺陷 |
+| [19](#19-只靠扩展运行时设主题启动时有蓝色闪帧) | 只靠扩展运行时设主题 → 蓝色闪帧 | 时序 |
+| [18](#18-守卫脚本依赖-js-yaml但-ci-那一步跑在-install-之前) | 守卫依赖 js-yaml，CI 里还没装 | 环境差异 |
+| [17](#17-自检拿构建产物当未打补丁基线) | 自检拿构建产物当基线 | 夹具错误 |
+| [16](#16-bash-的--续行在-powershell-里是语法错) | bash `\` 续行在 PowerShell 崩 | 环境差异 |
+| [15](#15-单测用-pathjoinc--在-linux-上是目录名) | `path.join("C:")` 跨平台错 | 环境差异 |
+| [14](#14-书房-webview-的-dom-是空的) | 书房 webview DOM 为空 | **未解决** |
+| [13](#13-受限模式下扩展完全不激活) | 受限模式扩展不激活 | 静默失效 |
+| [12](#12-图标全变成空方块) | 图标变空方块 | 静默失效 |
+| [11](#11-主题从未激活) | 主题从未激活 | 静默失效 |
+| [10](#10-首启动是英文第二次才中文) | 首启动英文 | 时序 |
+| [9](#9-powershell-会把-utf-8-中文写坏) | PowerShell 写坏 UTF-8 | 环境差异 |
+| [8](#8-git-commit--m-带反斜杠路径被解析坏) | `git commit -m` 带反斜杠 | 环境差异 |
+| [7](#7-用-fetch-连-localhost-cdp-假性-econnrefused) | fetch 连 CDP 假性失败 | 验证失误 |
+| [6](#6-杀进程后立刻启动新进程直接退出) | 单实例锁未释放 | 验证失误 |
+| [5](#5-主题变量挂在-monaco-workbench-上不是-root) | 主题变量读 `:root` 为空 | 验证失误 |
+| [4](#4-固定-sleep-等窗口必然偶发失败) | 固定 sleep 等窗口 | 验证失误 |
+| [3](#3-判据只认一种字符串形态源码编译产物json-各不同) | 判据只认一种形态 | 守卫缺陷 |
+| [2](#2-正则匹配补丁时命中删除行得出相反结论) | 正则命中删除行 | 守卫缺陷 |
+| [1](#1-改运行时-workbenchdesktopmainjs-会弹安装损坏) | 改运行时产物弹完整性警告 | 验证失误 |
+
+---
+
+## 21. 默认主题名差一个字符 → 静默回退蓝色
+
+**现象**：把平台默认主题改成 `'夜墨 · NovelPad Ink'`，界面还是蓝色，
+不报错，扩展列表里两个主题都正常。
+
+**根因**：`ThemeSettingDefaults` 里的字符串必须与 `themes/*.json` 的
+`name` **逐字相同**。差一个字符（比如间隔号用 `U+00B7` 还是 `U+30FB`，
+肉眼完全一样），上游认为「主题不存在」，回退到内置主题。
+
+上游其实有 `errorMessage: "Theme is unknown or not installed."`，但那条
+只在用户**手动改设置**时弹；作为**默认值**失效时完全静默。
+
+**正确做法**：用 `check-theme-defaults-match.mjs` 守卫，逐字比对 +
+失败时打印首个差异字符的 Unicode 码点。
+
+**怎么防**：任何「用字符串名字引用另一个资源」的地方都要加这类守卫
+（主题名、语言包 locale、命令 ID、设置键）。
+
+---
+
+## 20. 补丁生成器 `trimEnd` 吃掉 hunk 尾部的空上下文行
+
+**现象**：`git apply --numstat` 报 `error: corrupt patch at ...:119`，
+但补丁看起来完全正常。
+
+**根因**：生成补丁时用 `rel.trimEnd()` 处理 `git diff` 输出。git 的
+**上下文行以单个空格开头**；当 hunk 最后一行恰好是空行（内容就是一个
+空格）时，`trimEnd` 把它变成空字符串，导致 hunk 声明的行数与实际内容
+不符。
+
+只在「hunk 尾部是空行」时触发——之前三个文件都没碰到。
+
+**正确做法**：只去掉尾部换行 `rel.replace(/\n+$/, "")`，不要 `trimEnd`。
+
+**怎么防**：生成补丁后必须真跑 `git apply`（不能只 `--numstat`）。
+
+---
+
+## 19. 只靠扩展运行时设主题，启动时有蓝色闪帧
+
+**现象**：用户报「先默认蓝色，等插件进来再变成夜墨宣纸」。
+
+**根因**：时序是
+
+    渲染首帧 → 平台默认主题（Default Dark Modern，蓝色）
+    扩展激活 → applyShellTheme 写 settings → 重绘成夜墨
+
+中间那段蓝色必然出现。如果扩展没激活（受限模式/激活失败/用户禁用），
+就永远停在蓝色。
+
+**正确做法**：改 `ThemeSettingDefaults`（平台级默认值），编译期生效，
+不依赖扩展运行时。扩展只负责「跟随系统」这个开关。
+
+**怎么防**：凡是「用户第一眼看到的」东西，都要问「它依赖什么先启动」。
+默认值层面的东西改默认值，不要在运行时补救。
+
+**排查陷阱**：我第一次验证时采样太晚（端口就绪后才开始读），看到的
+已经是夜墨，误判为「没问题」。要从端口就绪起**连续采样**才看得到闪帧。
+
+---
+
+## 18. 守卫脚本依赖 js-yaml，但 CI 那一步跑在 install 之前
+
+**现象**：CI 报「找不到 js-yaml。先 pnpm install」。
+
+**根因**：`patch-check` 为了秒级出结果，把所有零依赖静态检查放在
+`pnpm install` **之前**。而我新加的脚本用 `js-yaml` 解析 workflow。
+
+**正确做法**：手写极简扫描器（按缩进切 job→step→run），彻底去掉依赖。
+或者把这一步挪到 install 之后。
+
+**怎么防**：新增检查脚本时先问「它在 CI 哪一步跑、那时依赖装了吗」。
+验证方法：把脚本复制到**无 node_modules** 的临时目录跑一遍。
+
+---
+
+## 17. 自检拿构建产物当「未打补丁」基线
+
+**现象**：`verify-shell-defaults-selftest.mjs` 在本地过，CI 必挂。
+
+**根因**：CI 产物是 `apply.mjs` 改源码 → gulp 编译出来的，**本身就是
+打过补丁的**。而自检第一句断言「未打补丁必须红」——前提不成立。
+
+**正确做法**：用**合成最小夹具**（几十行假文件），不依赖真实产物。
+判据只看那几处文本，合成样本足够且完全确定。
+
+**怎么防**：自检的夹具必须能在任意环境复现，不能依赖「某个阶段的产物」。
+判断方法：把夹具逻辑写成纯数据，不读外部文件。
+
+---
+
+## 16. bash 的 `\` 续行在 PowerShell 里是语法错
+
+**现象**：CI 里 gulp 编译成功（30 分钟），然后在「内置中文语言包」
+一步挂掉：
+
+    ParserError: ...ps1:3
+       3 |   "VSCode-win32-x64/resources/app" \
+         |                                    ~
+         | Unexpected token '\' in expression or statement.
+
+**根因**：`windows` runner 默认 shell 是 **PowerShell**，它不认 `\` 续行。
+同一个文件里 `打包` 那步正常，因为显式写了 `shell: bash`。
+
+**正确做法**：命令写成单行（参数里没有需要续行的东西时），或显式
+`shell: bash`。
+
+**怎么防**：`check-workflow-shells.mjs` 守卫。判据关键在「**可能跑在
+windows 上**」这个限定——只在 ubuntu 上跑的 job 用续行完全正常，判据
+写宽了会误报，误报多了守卫会被无视。
+
+---
+
+## 15. 单测用 `path.join("C:")` 在 Linux 上是目录名
+
+**现象**：本地 206 项全过，CI 上 205 过 1 挂：
+
+    expected '/home/runner/work/...' to be 'C:/fake/resources/app'
+    Received: '/home/runner/work/novelpad/novelpad/packages/extension/C:/fake/...'
+
+**根因**：Windows 上 `"C:"` 是盘符，Linux 上只是普通目录名，`path.join`
+当相对路径拼。
+
+**正确做法**：用 `os.tmpdir()` 造平台无关的绝对路径。
+
+**怎么防**：扫全仓库 `path.join("C:` 与硬编码反斜杠路径。注意
+`samePath` / `hostingProblem` 这类**职责就是兼容两种写法**的函数，
+它们的测试用例含反斜杠是正常的，不要误改。
+
+---
+
+## 14. 书房 webview 的 DOM 是空的
+
+**状态：未解决。** 记录现场，避免下次从零查。
+
+**现象**：书房 iframe 存在（600×681，`ready`），CSP 正常，
+`<script type="module">` 有 37KB 内联代码，但：
+
+```json
+{
+  "readyState": "complete",
+  "bodyChildCount": 2,
+  "buttonCount": 0,
+  "hasRoot": false,
+  "rootHtmlLen": 0,
+  "textSnippet": "",
+  "acquireType": "undefined"
+}
+```
+
+**已排除**：
+- 不是 iframe 缺失（元素在，尺寸对）
+- 不是 CSP 拦截（策略正常，脚本标签也在）
+- 不是信任弹窗遮挡（打完补丁后仍空）
+
+**待查方向**：
+- `panel.webview.html = shell(panel.webview)` 是否真的赋了值
+- webview 的 nonce 是否匹配（不匹配时 script 会被 CSP 拦，但表现为
+  静默不执行）
+- `acquireVsCodeApi` 是 undefined，说明 webview 内部的 API 注入没发生
+  ——这更像「HTML 根本没加载」而不是「脚本报错」
+
+**排查手段**：给 `studio.ts` 的 `shell()` 加日志打印生成长度；在
+webview 里装 `window.onerror` 钩子。
+
+---
+
+## 13. 受限模式下扩展完全不激活
+
+**现象**：界面「像没做皮肤」——主题、书房、栏宽全都不跑。
+`exthost.log` 里连 `novelpad.novelpad` 那一行都不出现，**也没有任何错误行**。
+
+**根因**：`package.json` 缺 `capabilities.untrustedWorkspaces`，上游
+`extensionManifestPropertiesService.ts:185` 的默认处理是 `return false`。
+而 VS Code 打开任何未被信任的文件夹都处于受限模式。
+
+**正确做法**：
+
+```json
+"capabilities": {
+  "untrustedWorkspaces": { "supported": true, "description": "..." },
+  "virtualWorkspaces": false
+}
+```
+
+**怎么防**：`verify-defaults.mjs` 守卫（类型规则：只接受
+`true`/`false`/`"limited"`，`limited` 必须带 description）。
+
+---
+
+## 12. 图标全变成空方块
+
+**现象**：活动栏图标全是方块，但 `document.fonts.check('16px codicon')`
+返回 `true`（字体本身正常）。
+
+**根因**：皮肤里「UI 字体只落在文字上」那条规则选中了
+`.monaco-workbench .part`——这是活动栏/侧栏/面板这些**大容器的公共类**，
+图标就住在里头。容器上的字体会被所有子元素继承，`\eaxx` 码位被当普通
+字符渲染。
+
+旁边那句 `font-family: inherit` 想救图标，但那只是继续继承被污染的字体。
+
+**正确做法**：只给真正承载文字的元素设字体（monaco-list / 输入框 /
+按钮 / 菜单 / 状态栏 / 标题栏），并给 `.codicon` 补一条特异性足够的
+规则显式保住图标字体。
+
+**怎么防**：CDP 读每个图标的 `getComputedStyle(el).fontFamily`，
+应该是 `codicon`。别靠截图——截图里「空方块」和「图标缺失」长得一样。
+
+---
+
+## 11. 主题从未激活
+
+**现象**：皮肤 CSS 加载正常（33 条规则），`body class="novelpad"` 也对，
+但界面是默认深色。CDP 读 `--vscode-editor-background` 是 `#1f1f1f`。
+
+**根因**：`contributes.themes` 只是把主题「登记」进列表，**不会设成
+默认值**。没有激活的主题，皮肤里所有 `var(--vscode-*)` 取的都是默认值。
+
+**正确做法**：壳内首次启动写 `window.autoDetectColorScheme` + 两个
+preferred 主题（可用原生 autoDetect 持续跟随系统）。
+
+**更彻底的做法**：改 `ThemeSettingDefaults`（见 #19）。
+
+**怎么防**：CDP 读 `--vscode-editor-background`，不能只看「CSS 加载了」。
+
+---
+
+## 10. 首启动是英文，第二次才中文
+
+**现象**：`--locale=zh-cn` 且语言包已放进 `extensions/`，但第一次启动
+全英文，第二次才中文。
+
+**根因**：上游有两处「读的时候文件还不存在」，都在 app ready 之前：
+
+- `argv.json`：`readArgvConfigSync()` 在 ENOENT 时**当场生成却不回填**，
+  返回 `{}` → `locale=undefined`
+- `languagepacks.json`：由工作台启动后扫描扩展才写
+
+**正确做法**：单一 bootstrap 插在 `configureCommandlineSwitchesSync(args)`
+**之前**（那一刻 `userDataPath` 还没声明，要用 `getUserDataPath(args, ...)`
+自己算），同时补两份文件。
+
+**怎么防**：`verify-first-run.mjs` 真机验收；删掉 `argv.json` 模拟全新安装。
+
+---
+
+## 9. PowerShell 会把 UTF-8 中文写坏
+
+**现象**：用 PowerShell 的 `Set-Content` 或 `Out-File` 改文件，中文变乱码。
+实测一次坏了 46 处。
+
+**正确做法**：改文件一律用编辑工具（`write` / `edit`）。
+需要脚本处理时写成 `.mjs` 再执行。
+
+---
+
+## 8. `git commit -m` 带反斜杠路径被解析坏
+
+**现象**：`git commit -m "... path.join(\"C:\", ...) ..."` 报
+`fatal: Invalid path '/fake'`。
+
+**正确做法**：提交信息先写成 UTF-8 文件，用 `git commit -F file`。
+
+---
+
+## 7. 用 `fetch` 连 localhost CDP 假性 ECONNREFUSED
+
+**现象**：轮询 CDP 端口时报 `fetch failed`，但同一端口用 PowerShell
+`Invoke-WebRequest` 是通的。
+
+**根因**：undici 在慢启动场景下的连接复用/代理处理问题。
+
+**正确做法**：用 `http.request` + `127.0.0.1`。
+
+---
+
+## 6. 杀进程后立刻启动，新进程直接退出
+
+**现象**：端口永远不开，看着像端口问题。
+
+**根因**：Electron 单实例锁未释放。
+
+**正确做法**：杀进程后轮询确认进程数真的归零再启动。
+
+---
+
+## 5. 主题变量挂在 `.monaco-workbench` 上，不是 `:root`
+
+**现象**：读 `getComputedStyle(document.documentElement).getPropertyValue('--vscode-editor-background')`
+返回空字符串，误判「主题没生效」。
+
+**正确做法**：读 `.monaco-workbench` 的计算样式。
+
+---
+
+## 4. 固定 `sleep` 等窗口必然偶发失败
+
+**现象**：固定睡 30 秒后 fetch，机器忙时报 `fetch failed`，五条判定全红，
+看着像「补丁把应用弄坏了」。
+
+**正确做法**：轮询到真能连上，而不是睡固定时间。等的是「能连上」这个
+事实，不是「我认为够了」的时长。
+
+---
+
+## 3. 判据只认一种字符串形态（源码/编译产物/JSON 各不同）
+
+**现象**：locale 判据在源码上过，在编译产物上永远红。
+
+**根因**：同一内容三种写法：
+
+    源码            '\t"locale": "zh-cn",'        单引号 + 字面 \t
+    编译产物        "\t\"locale\": \"zh-cn\","    双引号 + 真 tab + 内层转义
+    argv.json 成品  "locale": "zh-cn"             普通键值
+
+**正确做法**：三种都认，或用结构匹配（先定位容器再看值）。
+
+---
+
+## 2. 正则匹配补丁时命中删除行，得出相反结论
+
+**现象**：验证补丁时，脚本报「默认值还是蓝色」，但补丁明明改对了。
+
+**根因**：补丁里同时有
+
+    -COLOR_THEME_DARK = 'Default Dark Modern',
+    +COLOR_THEME_DARK = '夜墨 · NovelPad Ink',
+
+不加 `^\+` 约束的正则先匹配到**删除行**。
+
+**正确做法**：只看新增行（`^\+` 且不是 `+++`）。
+
+---
+
+## 1. 改运行时 `workbench.desktop.main.js` 会弹「安装损坏」
+
+**现象**：手工改产物里的 workbench 后启动，右下角弹
+「NovelPad 安装似乎损坏。请重新安装。」
+
+**根因**：上游有完整性校验（6 个文件的 md5），改了就对不上。
+
+**正确做法**：真实构建里补丁在 gulp **之前**应用、checksums 在编译
+**之后**计算，不会出现。手工验证时要记得这是测试产物，不是产品缺陷。
+
+---
+
+## 怎么新增一条
+
+1. **现象**：用户/CI 看到什么（贴真实报错，不要转述）
+2. **根因**：为什么会这样（不是「哪里改错了」，是「为什么会写错」）
+3. **正确做法**：具体怎么改
+4. **怎么防**：加了什么守卫 / 检查，或「无法自动化，只能靠人记住」
+5. 更新顶部索引表
