@@ -8,6 +8,7 @@ import { ContinuationFeature, getLastReasoning } from "./continue";
 import { EditActions } from "./edit";
 import { QaFeature, collectFacts } from "./qa";
 import { showReasoning } from "./reasoning";
+import { askCopilotChat, closeCopilotChat, isCopilotChatOpen, openCopilotChat, refreshCopilotChat } from "./chat";
 import type { ProjectStore } from "../store";
 import type { VersionManager } from "../features/version";
 
@@ -47,6 +48,31 @@ export function registerCopilot(
       if (action) await edit.run(editor.document.uri, editor.selection, action);
     }),
     vscode.commands.registerCommand("novelpad.copilot.ask", () => qa.run()),
+    // 右侧常驻聊天面板（可带一个预置问题，图谱「问 Copilot」会传角色名进来）。
+    // 注意：从 editor/context 菜单调用时，第一个参数是文档 URI（对象），
+    // 不是字符串——只认 string，否则会 TypeError。
+    vscode.commands.registerCommand("novelpad.copilot.chat", (question?: unknown) => {
+      const q = typeof question === "string" ? question.trim() : "";
+      if (q) askCopilotChat(q, store, config, version);
+      else openCopilotChat(store, config, version);
+    }),
+    vscode.commands.registerCommand("novelpad.copilot.chatClose", () => closeCopilotChat()),
+    vscode.commands.registerCommand("novelpad.copilot.chatToggle", () => {
+      if (isCopilotChatOpen()) closeCopilotChat();
+      else openCopilotChat(store, config, version);
+    }),
+    // 选中一段 → 直接丢给聊天问「这段怎么回事」
+    vscode.commands.registerCommand("novelpad.copilot.askAbout", async () => {
+      const editor = vscode.window.activeTextEditor;
+      const sel = editor && !editor.selection.isEmpty ? editor.document.getText(editor.selection).trim() : "";
+      const q = await vscode.window.showInputBox({
+        prompt: "问 Novel Copilot",
+        value: sel ? `这段写得怎么样？\n\n${sel.slice(0, 400)}` : "",
+        placeHolder: "如：林晚这里该不该发现那封信？",
+        ignoreFocusOut: true,
+      });
+      if (q?.trim()) askCopilotChat(q.trim(), store, config, version);
+    }),
     vscode.commands.registerCommand("novelpad.copilot.showLastReasoning", () => {
       const last = getLastReasoning();
       if (!last) return void vscode.window.showInformationMessage("还没有思考过程，先让 Copilot 续写或改写一段");
@@ -95,6 +121,11 @@ export function registerCopilot(
     ),
   ];
   context.subscriptions.push(...d);
+  // 聊天面板顶部要显示「正在聊哪本书 / 哪一章」，作品和编辑器一变就刷新
+  context.subscriptions.push(
+    store.onDidChange(() => refreshCopilotChat()),
+    vscode.window.onDidChangeActiveTextEditor(() => refreshCopilotChat()),
+  );
   return { continuation };
 }
 

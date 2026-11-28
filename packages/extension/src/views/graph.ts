@@ -99,8 +99,8 @@ async function onMessage(store: ProjectStore, msg: { type: string; [k: string]: 
     return;
   }
   if (msg.type === "ask" && typeof msg.name === "string") {
-    // 问 Copilot 这个角色
-    void vscode.commands.executeCommand("novelpad.copilot.ask");
+    // 把角色名带进聊天面板，作者不用自己再打一遍
+    void vscode.commands.executeCommand("novelpad.copilot.chat", `关于「${msg.name}」的设定和目前状态，帮我理一遍`);
     return;
   }
 }

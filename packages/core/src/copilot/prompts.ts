@@ -252,6 +252,73 @@ export async function askQuestion(provider: LLMProvider, q: string, ctx: Questio
   return { result: r.text.trim(), reasoning: r.reasoning, elapsedMs: Date.now() - t0 };
 }
 
+/* ============================================================
+ * 聊天（右侧常驻面板）
+ * ============================================================ */
+
+export interface ChatTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface ChatRequest {
+  /** 当前章上下文（有打开章节时提供；没有则只靠设定事实） */
+  ctx?: AssembledContext;
+  /** 从设定库检索到的事实（问答接地，避免编造） */
+  facts?: string[];
+  /** 之前的对话轮次（多轮） */
+  history?: ChatTurn[];
+  /** 本轮用户输入 */
+  question: string;
+}
+
+/**
+ * 组装聊天消息。
+ *
+ * 与 buildQuestionMessages 的分工：
+ * - buildQuestionMessages 是「只根据设定事实回答」的严格问答，用于灯泡/命令一次性问答；
+ * - 聊天面板要能连续对话、既能问设定也能请它帮忙想要写什么，所以 system 更宽松：
+ *   有事实就据实回答，没有就坦白「设定里没提到」，绝不编造人物或情节。
+ */
+export function buildChatMessages(req: ChatRequest): ChatMessage[] {
+  const sys: string[] = [];
+  const title = req.ctx?.title;
+  sys.push(
+    title
+      ? `你是小说《${title}》的作者助手，熟悉这本书的设定与正文。`
+      : `你是这部小说的作者助手。`,
+  );
+  if (req.ctx?.chapter?.order) sys.push(`作者正在写第 ${req.ctx.chapter.order} 章「${req.ctx.chapter.title}」。`);
+  sys.push(
+    "回答规则：\n" +
+      "- 涉及人物、设定、情节时，只依据下面提供的【设定事实】和【当前章】内容；没有依据就明确说「设定里没提到」，绝不编造。\n" +
+      "- 回答简短直接，用简体中文，不要复述规则，不要客套。\n" +
+      "- 如果作者想让你写一段正文，说明你只是在给建议，写好的正文由作者自己放进稿子。",
+  );
+  if (req.ctx?.characters?.length) {
+    sys.push("");
+    sys.push("【本章出场人物】");
+    sys.push(req.ctx.characters.map(renderCharacter).join("\n"));
+  }
+  if (req.facts?.length) {
+    sys.push("");
+    sys.push("【设定事实】");
+    sys.push(req.facts.map((f) => `- ${f}`).join("\n"));
+  }
+  if (req.ctx?.recentText) {
+    sys.push("");
+    sys.push("【当前章结尾（节选）】");
+    sys.push(req.ctx.recentText.slice(-600));
+  }
+
+  const messages: ChatMessage[] = [{ role: "system", content: sys.join("\n\n") }];
+  for (const h of req.history ?? []) {
+    if (h.content.trim()) messages.push({ role: h.role, content: h.content });
+  }
+  messages.push({ role: "user", content: req.question });
+  return messages;
+}
+
 /** 生成角色卡草稿（从正文推断） */
 export async function draftCharacterCard(provider: LLMProvider, name: string, evidence: string[], title: string): Promise<CopilotOutput<string>> {
   const t0 = Date.now();

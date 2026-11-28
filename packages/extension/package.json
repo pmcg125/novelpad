@@ -169,6 +169,23 @@
         "icon": "$(lightbulb)"
       },
       {
+        "command": "novelpad.copilot.chat",
+        "title": "NovelPad: Novel Copilot 聊天",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "novelpad.copilot.chatToggle",
+        "title": "NovelPad: 打开 / 关闭 Novel Copilot 聊天"
+      },
+      {
+        "command": "novelpad.copilot.chatClose",
+        "title": "NovelPad: 关闭 Novel Copilot 聊天"
+      },
+      {
+        "command": "novelpad.copilot.askAbout",
+        "title": "NovelPad: 问 Copilot 关于选中内容"
+      },
+      {
         "command": "novelpad.rag.rebuild",
         "title": "NovelPad: 建立向量索引（RAG）",
         "icon": "$(database)"
@@ -545,6 +562,16 @@
       ],
       "editor/context": [
         {
+          "command": "novelpad.copilot.askAbout",
+          "when": "editorLangId == markdown && editorHasSelection",
+          "group": "novelpad@3"
+        },
+        {
+          "command": "novelpad.copilot.chat",
+          "when": "editorLangId == markdown",
+          "group": "novelpad@4"
+        },
+        {
           "command": "novelpad.annotations.addComment",
           "when": "editorLangId == markdown && editorHasSelection",
           "group": "novelpad@1"
@@ -833,6 +860,11 @@
         "command": "novelpad.studio",
         "key": "ctrl+alt+h",
         "mac": "cmd+alt+h"
+      },
+      {
+        "command": "novelpad.copilot.chatToggle",
+        "key": "ctrl+alt+c",
+        "mac": "cmd+alt+c"
       }
     ],
     "markdown.previewStyles": [

@@ -5,6 +5,7 @@ import type { Entity } from "../types.js";
 import { assembleContext, detectEntities } from "./context.js";
 import {
   ACTION_LABEL,
+  buildChatMessages,
   buildContinuationMessages,
   buildEditMessages,
   buildQuestionMessages,
@@ -170,6 +171,63 @@ describe("copilot 端到端（MockProvider）", () => {
     let got = "";
     for await (const ch of p.stream({ messages: [] })) got += ch;
     expect(got).toBe("你好");
+  });
+
+  it("streamEvents 产出 content 事件并以 done 收尾", async () => {
+    const p = new MockProvider(() => "好");
+    const seen: string[] = [];
+    let last = "";
+    for await (const ev of p.streamEvents({ messages: [] })) {
+      seen.push(ev.type);
+      last = ev.type;
+    }
+    expect(seen).toEqual(["content", "done"]);
+    expect(last).toBe("done");
+  });
+});
+
+describe("buildChatMessages（右侧聊天面板）", () => {
+  it("有 ctx 时带上书名与当前章，并要求不编造", () => {
+    const msgs = buildChatMessages({ ctx: ctx1, facts: ["林父与港口商会有关"], question: "林晚知道父亲的事吗？" });
+    expect(msgs[0]?.role).toBe("system");
+    expect(msgs[0]?.content).toContain("雨夜");
+    expect(msgs[0]?.content).toContain("第 1 章");
+    expect(msgs[0]?.content).toContain("设定里没提到");
+    expect(msgs[0]?.content).toContain("港口商会");
+    expect(msgs.at(-1)).toEqual({ role: "user", content: "林晚知道父亲的事吗？" });
+  });
+
+  it("没有 ctx 也能问（只靠事实），不抛错", () => {
+    const msgs = buildChatMessages({ facts: [], question: "这本书讲什么？" });
+    expect(msgs).toHaveLength(2);
+    expect(msgs[0]?.content).toContain("作者助手");
+    expect(msgs[1]?.content).toBe("这本书讲什么？");
+  });
+
+  it("多轮历史按原顺序插在 system 之后、本轮问题之前", () => {
+    const msgs = buildChatMessages({
+      history: [
+        { role: "user", content: "第一问" },
+        { role: "assistant", content: "第一答" },
+      ],
+      question: "第二问",
+    });
+    expect(msgs.map((m) => m.role)).toEqual(["system", "user", "assistant", "user"]);
+    expect(msgs[1]?.content).toBe("第一问");
+    expect(msgs[2]?.content).toBe("第一答");
+    expect(msgs[3]?.content).toBe("第二问");
+  });
+
+  it("历史里的空消息被丢掉（模型不接受空 content）", () => {
+    const msgs = buildChatMessages({
+      history: [
+        { role: "assistant", content: "   " },
+        { role: "user", content: "有效" },
+      ],
+      question: "q",
+    });
+    expect(msgs).toHaveLength(3); // system + user(有效) + user(q)
+    expect(msgs.some((m) => m.content.trim() === "")).toBe(false);
   });
 });
 

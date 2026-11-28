@@ -27,11 +27,23 @@ export interface CompleteResult {
   finishReason?: string;
 }
 
+/** 流式事件：区分「推理」与「正文」，供聊天 / 续写实时显示思考过程 */
+export interface LLMStreamEvent {
+  type: "reasoning" | "content" | "done";
+  text: string;
+}
+
 export interface LLMProvider {
   readonly id: string;
   complete(req: CompleteRequest): Promise<CompleteResult>;
   /** 流式：逐段 yield 文本 */
   stream(req: CompleteRequest): AsyncIterable<string>;
+  /**
+   * 流式事件：把推理与正文分开产出。
+   * 聊天面板靠它「边想边显示」——推理用小说家口吻写在气泡上方，
+   * 正文逐字追加。非推理模型只产出 content。
+   */
+  streamEvents(req: CompleteRequest): AsyncIterable<LLMStreamEvent>;
 }
 
 export interface OpenAICompatibleConfig {
@@ -140,7 +152,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
   }
 
   /** 流式事件 */
-  async *streamEvents(req: CompleteRequest): AsyncGenerator<{ type: "reasoning" | "content" | "done"; text: string }> {
+  async *streamEvents(req: CompleteRequest): AsyncGenerator<LLMStreamEvent> {
     const { url, init } = this.build(req, true);
     const res = await this.fetchWithTimeout(url, init, req.timeoutMs);
     if (!res.ok || !res.body) throw new LLMError(`LLM 流式请求失败 ${res.status}`, res.status, await res.text());
@@ -208,6 +220,13 @@ export class MockProvider implements LLMProvider {
     this.calls.push(req);
     const text = this.responder(req);
     for (const ch of text) yield ch;
+  }
+
+  async *streamEvents(req: CompleteRequest): AsyncGenerator<LLMStreamEvent> {
+    this.calls.push(req);
+    const text = this.responder(req);
+    for (const ch of text) yield { type: "content", text: ch };
+    yield { type: "done", text: "stop" };
   }
 }
 
