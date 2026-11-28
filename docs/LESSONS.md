@@ -14,6 +14,7 @@
 
 | # | 坑 | 类别 |
 |---|---|---|
+| [22](#22-三块-ai-功能只有-mock-验证却标了完成) | 三块 AI 功能只有 mock 验证，却标了 ✅ | 验收缺口 |
 | [21](#21-默认主题名差一个字符静默回退蓝色) | 默认主题名差一个字符 → 静默回退蓝色 | 静默失效 |
 | [20](#20-补丁生成器-trimend-吃掉-hunk-尾部的空上下文行) | 补丁生成器 `trimEnd` 吃掉 hunk 尾部空行 | 工具缺陷 |
 | [19](#19-只靠扩展运行时设主题启动时有蓝色闪帧) | 只靠扩展运行时设主题 → 蓝色闪帧 | 时序 |
@@ -21,7 +22,7 @@
 | [17](#17-自检拿构建产物当未打补丁基线) | 自检拿构建产物当基线 | 夹具错误 |
 | [16](#16-bash-的--续行在-powershell-里是语法错) | bash `\` 续行在 PowerShell 崩 | 环境差异 |
 | [15](#15-单测用-pathjoinc--在-linux-上是目录名) | `path.join("C:")` 跨平台错 | 环境差异 |
-| [14](#14-书房-webview-的-dom-是空的) | 书房 webview DOM 为空 | **未解决** |
+| [14](#14-书房-webview-的-dom-是空的--已撤销这是误判) | 书房 webview「DOM 为空」= 测错层级（**已撤销**） | **测量失误** |
 | [13](#13-受限模式下扩展完全不激活) | 受限模式扩展不激活 | 静默失效 |
 | [12](#12-图标全变成空方块) | 图标变空方块 | 静默失效 |
 | [11](#11-主题从未激活) | 主题从未激活 | 静默失效 |
@@ -38,8 +39,37 @@
 
 ---
 
-## 21. 默认主题名差一个字符 → 静默回退蓝色
+## 22. 三块 AI 功能只有 mock 验证，却标了「完成」
 
+**现象**：`STATUS.md` §3 里 M3 Copilot / M4 RAG / M5 图谱全标 ✅，
+命令、快捷键、Code Action、AI 分账都在。但整个仓库找不到任何一次
+「对着真模型跑通」的记录。
+
+**根因**：单测里真实 API 用例全被 `describe.skipIf(env !== "1")` 默认跳过：
+
+    copilot.test.ts    21 tests | 3 skipped
+    embedding.test.ts  11 tests | 2 skipped
+    decision.test.ts   11 tests | 4 skipped
+
+跑 `vitest run src/copilot src/embedding src/decision src/graph` 得到
+「45 passed / 9 skipped」——看起来全绿，实际 9 个最关键的用例一个没跑。
+e2e 脚本里也备好了同样的跳过逻辑。
+
+**为什么会漏**：✅ 是照「代码写完了 + 单测绿了」打的。而 skip 的用例
+在报告里只是一行灰字，混在 passed 里完全不显眼。这类「默认跳过」的
+测试越多，绿的含金量越低。
+
+**正确做法**：
+- 有凭据时跑 `NOVLEPAD_LLM_TEST=1` / `NOVLEPAD_EMBED_TEST=1` /
+  `NOVLEPAD_DECISION_TEST=1`，一次把三条链路验完
+- 没凭据时，至少验「缺配置时的行为」——那是纯本地可验的
+
+**怎么防**：里程碑打 ✅ 前先问「这条结论的证据来自 mock 还是真服务」。
+真实服务不可得时，状态应写成「已实现，未联调」，不要写 ✅。
+
+---
+
+## 21. 默认主题名差一个字符 → 静默回退蓝色
 **现象**：把平台默认主题改成 `'夜墨 · NovelPad Ink'`，界面还是蓝色，
 不报错，扩展列表里两个主题都正常。
 
@@ -169,39 +199,66 @@ windows 上**」这个限定——只在 ubuntu 上跑的 job 用续行完全正
 
 ---
 
-## 14. 书房 webview 的 DOM 是空的
+## 14. 书房 webview 的 DOM 是空的 —— **已撤销，这是误判**
 
-**状态：未解决。** 记录现场，避免下次从零查。
+**状态：本条的结论是错的。书房一直正常工作。**
 
-**现象**：书房 iframe 存在（600×681，`ready`），CSP 正常，
-`<script type="module">` 有 37KB 内联代码，但：
+**原始记录**：书房 iframe 存在（600×681、`ready`），CSP 正常，
+`<script type="module">` 有 37KB 内联代码，但读出来
+`rootHtmlLen: 0`、`buttonCount: 0`、`acquireVsCodeApi: undefined`。
+
+**真实原因：测错了 iframe 层级，不是产品缺陷。**
+
+VS Code 的 webview 是**双层 iframe**：
+
+```
+页面 .part → iframe.webview           ← vscode-webview://.../index.html（host 加载页）
+                                  └─ iframe#active-frame   ← 用户写的 HTML（书房）
+```
+
+`/json/list` 里的 `type: "iframe"` target 指向的是**外层 host 页**。
+它的 body 只有两个元素：一个 `<script>` 和一个 `<iframe id="active-frame">`。
+`acquireVsCodeApi` 在外层当然不存在——它是注入到**内层**的。
+
+**正确的测法**：
+
+```js
+// 连上 webview host 的 CDP target 后
+const af = document.getElementById('active-frame');
+const d = af.contentDocument;          // 同源（都是 vscode-webview://）
+d.body.innerText;                       // 190 字，书房内容
+d.querySelectorAll('button').length;    // 6 个按钮
+typeof af.contentWindow.acquireVsCodeApi; // "function"
+```
+
+实测结果（2026-11-28 23:20，真机 + 真产物 + 真作品）：
 
 ```json
 {
-  "readyState": "complete",
-  "bodyChildCount": 2,
-  "buttonCount": 0,
-  "hasRoot": false,
-  "rootHtmlLen": 0,
-  "textSnippet": "",
-  "acquireType": "undefined"
+  "ready": "complete",
+  "totalEls": 55,
+  "textLen": 190,
+  "text": "晚上好 《雨夜》1,060 字 · 3 章 … 写新一章 看人物关系 云端备份 设置",
+  "buttons": 6,
+  "rootHtmlLen": 2341,
+  "acquire": "function"
 }
 ```
 
-**已排除**：
-- 不是 iframe 缺失（元素在，尺寸对）
-- 不是 CSP 拦截（策略正常，脚本标签也在）
-- 不是信任弹窗遮挡（打完补丁后仍空）
+截图也印证：书房渲染了问候语、书名、字数、进度环、未完成章节列表、4 个按钮。
 
-**待查方向**：
-- `panel.webview.html = shell(panel.webview)` 是否真的赋了值
-- webview 的 nonce 是否匹配（不匹配时 script 会被 CSP 拦，但表现为
-  静默不执行）
-- `acquireVsCodeApi` 是 undefined，说明 webview 内部的 API 注入没发生
-  ——这更像「HTML 根本没加载」而不是「脚本报错」
+**这条坑真正该记的教训**：**「测不到」不等于「没有」。**
 
-**排查手段**：给 `studio.ts` 的 `shell()` 加日志打印生成长度；在
-webview 里装 `window.onerror` 钩子。
+上一轮把「我在这一层读不到」直接写成了「DOM 是空的」，还列进了 P0
+待修清单。如果不是这次重新看一眼截图，它会一直躺在待办里，未来某个
+时候有人花半天去修一个不存在的 bug。
+
+判定「某处渲染失败」之前必须满足至少两条：
+1. 截图上看不见
+2. 换一个层级 / 换一种读取方式仍然读不到
+3. 控制台有报错
+
+只有一条（尤其只有「我读不到」）时，先怀疑自己的测量方法。
 
 ---
 

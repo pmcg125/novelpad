@@ -58,18 +58,35 @@ node shell/scripts/verify-first-run.mjs <解压目录>/resources/app --expect zh
 
 ### 待修（P0）
 
-**书房 webview 的 DOM 是空的**（详见 `LESSONS.md` #14）。
+**~~书房 webview 的 DOM 是空的~~ —— 已撤销，是误判。**
 
-这是核心体验缺陷：打开作品后书房一片空白。上次诊断到
-`rootHtmlLen: 0`、`acquireVsCodeApi: undefined`，但没定位到根因。
+书房一直正常。上一轮读到空内容是因为**测错了 iframe 层级**：VS Code 的
+webview 是双层 iframe，`/json/list` 里 `type: "iframe"` 的 target 是外层
+host 页，真正的用户 HTML 在内层 `#active-frame` 里。
 
-建议排查方向（按可能性排序）：
+实测（2026-11-28 23:20，真产物 + 示例作品）：书房渲染出 190 字文本、
+6 个按钮、进度环、章节列表，`acquireVsCodeApi` 是 `function`。
+详见 `LESSONS.md` #14（已改写为「测量失误」）。
 
-1. `panel.webview.html = shell(panel.webview)` 是否真的赋了值
-   → 在 `shell()` 返回前打日志，看长度
-2. webview 的 nonce 是否与 CSP 匹配（不匹配时 script 静默不执行）
-3. `asWebviewUri` 是否有问题（但书房 `localResourceRoots: []`，理论上
-   不加载外部资源，所以嫌疑小）
+### 待做（P0，2026-11-28 新查出的）
+
+**三块 AI 功能（Copilot / RAG / 决策）从未对着真模型跑通过一次。**
+
+代码、命令、快捷键、Code Action、AI 分账全都接好了，单测 45 过 9 skip，
+但 9 个 skip 全是真实 API 用例，全仓库没有任何跑过它们的记录。也就是说
+**「M3/M4/M5 ✅」这个结论只建立在 mock 上**。
+
+细表见 `STATUS.md` §3.4.1。四个接线缺口：
+
+1. `workspaceId` 缺省 `""` → Rerank 静默降级、决策报错难懂
+2. Provider / Reranker 是 `??=` 缓存 → 改配置要重载窗口
+3. `rag.apiKey` 明文存 settings（Copilot 走 SecretStorage）
+4. 图谱「问 Copilot」丢角色名
+
+最省事的验证路径：本机真要三个 key（LLM / DashScope / workspaceId），
+填好后跑 `NOVLEPAD_LLM_TEST=1 node packages/extension/scripts/e2e.mjs`，
+一次把三块全验了。没有 key 的话，先做「缺 workspaceId 时给出明确提示」
+这条——它不依赖任何凭据就能验。
 
 ### 待做（P1，功能主线）
 

@@ -86,11 +86,35 @@ shell/scripts/check-*.mjs / verify-*.mjs            静态守卫
 | M0 基建 | ✅ | monorepo、章节模型、frontmatter、示例作品 |
 | M1 导出 | ✅ | TXT / DOCX、Profile、CLI（PDF 未做） |
 | M2 设定库 | ✅ | 树视图、lint、补全 / 悬浮 / 双链跳转、Schema、主题 |
-| M3 Copilot | ✅ | `Alt+\` 续写、改写动作、设定问答、角色卡草稿、推理可见 |
-| M4 RAG | ✅ | Embedding + 增量索引 + Rerank + 决策模型审查 / 裁决 |
-| M5 图谱 | ✅ | 关系云图、剧情发展链、伏笔开合 |
+| M3 Copilot | ✅* | `Alt+\` 续写、改写动作、设定问答、角色卡草稿、推理可见 |
+| M4 RAG | ✅* | Embedding + 增量索引 + Rerank + 决策模型审查 / 裁决 |
+| M5 图谱 | ✅ | 关系云图、剧情发展链、伏笔开合（纯规则，不调模型） |
 | M6 壳 | ✅ | 源码 overlay + 补丁 + Windows 完整构建 |
 | M7 界面 | ✅ | L1~L5 全部落地：品牌、挂载点、皮肤、排版、书房 |
+
+> **`✅*` 的含义**：代码与命令全部接好、单测绿，但真实 API 用例默认
+> 跳过，**从未对着真模型跑通过一次**。详见 §3.4.1。M5 图谱是纯规则，
+> 不依赖模型，所以没有星号。
+
+### 3.0 界面实测（2026-11-28 23:20，真产物 + CDP 截图）
+
+在同一份 CI 产物上跑真机，逐项确认界面呈现：
+
+| 界面 | 状态 | 证据 |
+|---|---|---|
+| 书房（启动页） | ✅ 正常 | 问候语 + 书名 + 字数 + 进度环 + 未完成章节 + 4 按钮；190 字文本、6 个按钮、`acquireVsCodeApi: function` |
+| 关系云图 | ✅ 正常 | 11 节点 / 15 关系，角色 / 地点 / 势力 / 物品 / 伏笔事件五种节点，图例、章节范围滑块、关系亲疏（"旧识"/"成员"/"养父"）全render |
+| 剧情发展链 | ✅ 正常 | 泳道图，按出场次数排序 |
+| 时间线 | ✅ 正常 | 空状态提示「写作时每隔一会儿会自动存一版」 |
+| 章节树 / 设定树 | ✅ 正常 | 文件树展开、章节可点开 |
+| 编辑器正文 | ✅ 正常 | frontmatter 高亮、正文可编辑、`[[林晚]]` 高亮、状态栏字数「172 / 1,060 字」 |
+| 命令面板 Copilot | ✅ 8 条 | 截图可见，`Alt+\` / `Alt+Shift+\` 快捷键标注正常 |
+| 重构菜单 Rewrite | ✅ 5 项 | `Ctrl+Shift+R` → Rewrite → 润色 / 扩写 / 缩写 / 换视角 / 口语化（Novel Copilot） |
+| 编辑器右键菜单 | ⚠️ 只有批注 | 有「加批注 Ctrl+Alt+M」「提修改建议」，**没有 Copilot 项** |
+
+注：截图里的「Your NovelPad installation appears to be corrupt」是**测试产物
+必然出现**的——本地手工改过运行时文件，checksums 对不上。真实构建里补丁在
+gulp 之前应用、checksums 在编译之后计算，不会有这个提示（见 `LESSONS.md` #1）。
 | M8 版本与共创 | ✅ | V1~V5 全部落地：时间线、diff、批注、支线、AI 分账、托管 |
 
 ### 3.1 创作基础
@@ -126,6 +150,73 @@ shell/scripts/check-*.mjs / verify-*.mjs            静态守卫
 - 关系云图：角色 / 地点 / 势力 / 物品 / 伏笔事件；设定卡 relations + 正文同场推断 + 伏笔因果。
 - 剧情发展链：按出场次数选泳道，每章场景节点，伏笔埋下 / 回收。
 - 纯 SVG 自绘，零依赖，只吃 `--vscode-*` 变量。
+- **注意：图谱是纯规则实现，没有 LLM 抽取**（与 PLAN 里「LLM 提取 →
+  事件链」不同）。边来自 frontmatter 的 `characters` / `locations` +
+  正文同场共现 + `foreshadows` 因果，不调模型、不花钱、可复现。
+
+#### 3.4.1 三块 AI 功能的接线状态（2026-11-28 排查）
+
+**结论：代码与命令全部接好了，但从未对着真模型跑通过一次。**
+
+| 层 | Copilot | RAG | 决策 | 图谱 |
+|---|---|---|---|---|
+| core 实现 | 21KB | 21KB | 19KB | 10.5KB |
+| core 单测 | 21（3 skip） | 11（2 skip） | 11（4 skip） | 11 |
+| 扩展层 | 6 文件 | `rag/manager.ts` | `decision/feature.ts` | `views/graph.ts` |
+| 命令 | 9 | 2 | 4 | 2 |
+| 快捷键 | `Alt+\` / `Alt+Shift+\` | — | — | — |
+| Code Action | 有（生成角色卡 / 改写） | — | — | — |
+| AI 分账 | 有（`version.markAI`） | — | — | — |
+| 真模型验证 | **无记录** | **无记录** | **无记录** | 不适用 |
+
+「skip」的都是 `NOVLEPAD_{LLM,EMBED,DECISION}_TEST=1` 才跑的真实 API
+用例，全仓库找不到跑过它们的记录。e2e 脚本（`packages/extension/scripts/e2e.mjs`）
+里也备好了这些步骤，同样默认跳过。
+
+**已确认的接线缺口**（代码层读出来的，**未经真机验证**；前两条已用 node
+复现 URL / 缓存逻辑，后两条是静态阅读结论）：
+
+| 缺口 | 后果 |
+|---|---|
+| `workspaceId` 缺省是 `""`，Rerank / 决策拼出 `https://.cn-beijing.…` | Rerank 静默降级为纯向量；决策报 HTTP 错，但提示是「审查失败」而不是「没配 workspace」 |
+| `DecisionFeature._provider` 与 `RagManager.reranker` 是 `??=` 缓存 | 改 Key / 改 workspace 后**必须重载窗口**才生效，配置监听形同虚设 |
+| `novelpad.rag.apiKey` 明文存 `settings.json` | 与 Copilot 的 SecretStorage 策略不一致，设置同步会把它带到别的机器 |
+| 图谱「问 Copilot」按钮丢了角色名 | webview 发了 `{type:"ask", name}`，宿主只执行命令、忽略 `name`，弹的是空白输入框 |
+| `classifyIngest`（素材归类）core 里有、扩展里没接 | 是个没有入口的能力 |
+
+#### 3.4.2 界面上有没有做？——几乎没有
+
+**结论：三块 AI 功能在界面上「不可见」。** 入口全是命令面板 +
+快捷键 + 灯泡，没有任何常驻、可发现的界面元素。
+
+| 界面位置 | 有没有 AI 入口 |
+|---|---|
+| 活动栏 NovelPad 容器 | **无**。5 个视图：章节 / 设定 / 图谱 / 批注 / 支线 |
+| 书房（`views/studio.ts`） | **无**。按钮只有：看时间线 / 写新一章 / 字数明细 / 看人物关系 / 云端备份 / 设置 |
+| 编辑器右键菜单 | **无**。只有批注两项（`addComment` / `addSuggestion`） |
+| 聊天面板 `@novelpad` | **无**。`chatParticipants` 贡献点不存在 |
+| 内联补全（灰字） | **无**。一处 `InlineCompletionItemProvider` 都没有 |
+| 状态栏 | 只在**运行中/刚结束**临时出现（思考中… / 批注 N 字 / 索引 N），无常驻入口 |
+| 命令面板 | 17 条 AI 命令（9 Copilot + 2 RAG + 4 决策 + 2 图谱） |
+| 快捷键 | `Alt+\` 续写、`Alt+Shift+\` 带要求续写 |
+| 灯泡（Code Action） | **在「重构」里，不在快速修复里**：选中 ≥4 字 → `Ctrl+Shift+R` → Rewrite → 润色 / 扩写 / 缩写 / 换视角 / 口语化（5 项）。`Ctrl+.` 是空的，因为 kind 是 `RefactorRewrite` 不是 `QuickFix` || 独立面板 | 4 个 webview：思考过程 / 问答 / 裁决 / 图谱 |
+
+也就是说：**新用户装上之后，界面上看不出这里有 AI。** 他必须事先知道
+`Alt+\`，或者去命令面板搜「Copilot」才发现。唯一「能自己撞到」的入口是
+右键 → 重构 → Rewrite，而普通人不会去点那里。
+
+与 `PLAN.md` §6.3 的差距（设计里写了、实际没做）：
+
+| PLAN 写的 | 实际 | 差距性质 |
+|---|---|---|
+| 续写走 `InlineCompletionItemProvider` | 命令插入整段文字（`Alt+\`） | 形态不同，不是缺陷——手动触发更省 token，也符合「不打断手感」 |
+| Chat `@novelpad` 带工具（查角色卡 / 列伏笔 / 首出场章节） | 无 | **未做** |
+| `vscode.lm` 适配 | 无 | **未做** |
+
+`vscode.lm` 那条要特别注意：VS Code 1.85.0 的 `vscode.lm` 还是 proposed API，
+第三方扩展用不了。PLAN 里那条要等上游转正，或者走 OpenAI 兼容协议（现在就是
+这么做的）。这是版本限制，不是遗漏。
+
 
 ### 3.5 界面定制（M7）
 
@@ -468,11 +559,16 @@ NOVLEPAD_DECISION_TEST=1
    - `8d6926e` 把平台默认主题改成宣纸/夜墨，本地验过但**未在真编译产物上验证**
    - CI 已按用户要求暂停，需要重新构建才能确认首帧无蓝色
 
-2. **修书房 webview 空白**（P0）
-   - 打开作品后书房 DOM 为空（`rootHtmlLen: 0`、`acquireVsCodeApi: undefined`）
-   - 详见 [LESSONS.md](./LESSONS.md) #14，已排除 iframe 缺失 / CSP / 信任弹窗
+2. **~~修书房 webview 空白~~ —— 已撤销，是误判**（见 [LESSONS.md](./LESSONS.md) #14）
+   - 书房一直正常。上次读到空是因为测错了 iframe 层级（webview 是双层 iframe，
+     真正的 HTML 在内层 `#active-frame`）
+   - 实测：190 字文本、6 个按钮、进度环、章节列表齐全
 
-3. **回到功能主线**（P1）
+3. **三块 AI 功能联调**（P0，新）
+   - 代码全部接好，但真实 API 用例默认跳过，从未跑通过
+   - 四个接线缺口见 §3.4.1；界面上「看不出来有 AI」见 §3.4.2
+
+4. **回到功能主线**（P1）
    - PDF 导出（M9 里唯一有明确用户价值、纯本地）
    - PLAN-UI 的 6 项验收
 
