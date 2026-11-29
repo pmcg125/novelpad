@@ -225,16 +225,36 @@ gulp 之前应用、checksums 在编译之后计算，不会有这个提示（�
 用例，全仓库找不到跑过它们的记录。e2e 脚本（`packages/extension/scripts/e2e.mjs`）
 里也备好了这些步骤，同样默认跳过。
 
-**已确认的接线缺口**（代码层读出来的，**未经真机验证**；前两条已用 node
-复现 URL / 缓存逻辑，后两条是静态阅读结论）：
+**已确认的接线缺口**（原先是静态阅读结论；现全部本地验证过修复）：
 
-| 缺口 | 后果 |
-|---|---|
-| `workspaceId` 缺省是 `""`，Rerank / 决策拼出 `https://.cn-beijing.…` | Rerank 静默降级为纯向量；决策报 HTTP 错，但提示是「审查失败」而不是「没配 workspace」 |
-| `DecisionFeature._provider` 与 `RagManager.reranker` 是 `??=` 缓存 | 改 Key / 改 workspace 后**必须重载窗口**才生效，配置监听形同虚设 |
-| `novelpad.rag.apiKey` 明文存 `settings.json` | 与 Copilot 的 SecretStorage 策略不一致，设置同步会把它带到别的机器 |
-| 图谱「问 Copilot」按钮丢了角色名 | webview 发了 `{type:"ask", name}`，宿主只执行命令、忽略 `name`，弹的是空白输入框 |
-| `classifyIngest`（素材归类）core 里有、扩展里没接 | 是个没有入口的能力 |
+| 缺口 | 后果 | 状态 |
+|---|---|---|
+| `workspaceId` 缺省是 `""`，Rerank / 决策拼出 `https://.cn-beijing.…` | Rerank 静默降级为纯向量；决策报 HTTP 错，但提示是「审查失败」而不是「没配 workspace」 | ✅ 已修（creds-rules 纯判定 + 状态栏提示） |
+| `DecisionFeature._provider` 与 `RagManager.reranker` 是 `??=` 缓存 | 改 Key / 改 workspace 后**必须重载窗口**才生效，配置监听形同虚设 | ✅ 已修（记录建缓存时的凭据，变了就重建） |
+| `novelpad.rag.apiKey` 明文存 `settings.json` | 与 Copilot 的 SecretStorage 策略不一致，设置同步会把它带到别的机器 | ✅ 已迁（SecretStorage 优先，settings 兜底 + 迁移命令） |
+| 图谱「问 Copilot」按钮丢了角色名 | webview 发了 `{type:"ask", name}`，宿主只执行命令、忽略 `name`，弹的是空白输入框 | ✅ 已修（带角色名调起聊天） |
+| `classifyIngest`（素材归类）core 里有、扩展里没接 | 是个没有入口的能力 | 未接 |
+
+**顺带修了一个更严重的**：`continue.ts` 用 `this.rag?.isIndexed` 做前置
+判断，而 `isIndexed` 读的是 `this.index`——只有调用 `ensure()` 之后才被
+赋值。**首次续写时它恒为 false，RAG 检索从未执行过。** 改成直接调
+`search()`（内部会 `ensure()`，索引不存在时返回空数组）。
+
+### 3.4.3 百炼接入参数（2026-11-29 确认）
+
+```
+workspaceId = llm-t6m8ulzq9jo8zss2
+region      = cn-beijing
+base        = https://llm-t6m8ulzq9jo8zss2.cn-beijing.maas.aliyuncs.com
+```
+
+端点探测：`/compatible-mode/v1/models`、`/compatible-mode/v1/systemone`、
+`/compatible-api/v1/reranks`、`/compatible-mode/v1/embeddings` 全部返回
+**401 而非 404** —— 路由正确、workspaceId 有效，只缺百炼的 API Key
+（格式 `sk-...`，**不是**本地网关的 `11223344`）。
+
+Key 存取已改为 SecretStorage。真机验证：`settings.json` 无明文、
+`state.vscdb` 有键名但值加密、LocalStorage 无明文。
 
 #### 3.4.2 界面上有没有做？
 

@@ -102,21 +102,23 @@ key `11223344`，模型 `deepseek-v4.1-flash`。
    改为提示词要求正文放进代码块 + 插入时只取围栏内容。
    顺带修了「光标在 frontmatter 里导致写坏 YAML 头」。
 
-### 待做（P0）：RAG 与决策仍无凭据
+### 待做（P0）：RAG 与决策还差一个百炼 Key
 
-`M4 RAG` / `决策` 仍是 `✅*`——需要 DashScope 的 `workspaceId`，本机没有。
-`novelpad.rag.apiKey` 可以填，但 `workspaceId` 缺省是 `""`，会拼出
-`https://.cn-beijing.maas...` 这种无效 URL（LESSONS §3.4.1 第 1 条）。
+`workspaceId` 已确认：**`llm-t6m8ulzq9jo8zss2`**（端点探测全返回 401 而非
+404，说明路由正确）。代码侧的三个缺口已全部修掉（见 LESSONS #27 与
+STATUS §3.4.1）：
 
-最省事的路径：拿到 workspaceId 后跑
-`NOVLEPAD_EMBED_TEST=1 NOVLEPAD_DECISION_TEST=1 node ...e2e.mjs`。
-没有的话，先做「缺 workspaceId 时给出明确提示」——不依赖凭据就能验。
+- workspaceId 校验 + 缺什么说什么
+- 缓存失效（改设置不用重载窗口）
+- Key 迁到 SecretStorage（真机验证 settings.json 无明文）
 
-细表见 `STATUS.md` §3.4.1。剩余三个接线缺口（第 4 个已修）：
+**只差百炼的 API Key**（格式 `sk-...`，与本地网关的 `11223344` 不是一回事）。
 
-1. `workspaceId` 缺省 `""` → Rerank 静默降级、决策报错难懂
-2. Provider / Reranker 是 `??=` 缓存 → 改配置要重载窗口
-3. `rag.apiKey` 明文存 settings（Copilot 走 SecretStorage）
+拿到后：
+1. 命令面板「NovelPad: 设置百炼 API Key」→ 粘贴
+2. 设置里填 `novelpad.rag.workspaceId` = `llm-t6m8ulzq9jo8zss2`
+   （`novelpad.decision.workspaceId` 填同一个值）
+3. 命令「建立向量索引（RAG）」→ 「决策模型连接测试」
 
 ### 待做（P1，功能主线）
 
@@ -182,7 +184,7 @@ key `11223344`，模型 `deepseek-v4.1-flash`。
 AGENTS.md              AI 代理工作流程（全局约定在 ~/.config/opencode/AGENTS.md）
 docs/INDEX.md          ← 所有文档的入口，找不到东西先看这个
 docs/STATUS.md         现在做到哪一步（快照，只写现状）
-docs/LESSONS.md        踩过的坑（26 条，#14「书房空白」已撤销为误判）
+docs/LESSONS.md        踩过的坑（27 条，#14「书房空白」已撤销为误判）
 docs/HANDOFF.md        本文件
 docs/PLAN.md           产品计划与里程碑
 docs/PLAN-UI.md        界面设计

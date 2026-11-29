@@ -14,6 +14,7 @@
 
 | # | 坑 | 类别 |
 |---|---|---|
+| [27](#27-用惰性-getter-当执行前提rga-从未真正生效) | 用惰性 getter 当执行前提 → RAG 从未真正生效 | 静默失效 |
 | [26](#26-插入正文把-ai-的对话腔写进了稿子) | 插入正文把 AI 的「对话腔」写进了稿子 | **产品底线** |
 | [25](#25-点聊天面板时-activetexteditor-变成-undefined) | 点聊天面板时 `activeTextEditor` 变 undefined | 时序 |
 | [24](#24-守卫查得到色在-json-里定义却查不出它不是上游注册表的真-id) | 守卫查得到「色在 JSON 里定义」，查不出它不是上游注册表真 ID | 守卫盲区 |
@@ -40,6 +41,52 @@
 | [3](#3-判据只认一种字符串形态源码编译产物json-各不同) | 判据只认一种形态 | 守卫缺陷 |
 | [2](#2-正则匹配补丁时命中删除行得出相反结论) | 正则命中删除行 | 守卫缺陷 |
 | [1](#1-改运行时-workbenchdesktopmainjs-会弹安装损坏) | 改运行时产物弹完整性警告 | 验证失误 |
+
+---
+
+## 27. 用惰性 getter 当执行前提，RAG 从未真正生效
+
+**现象**：续写的提示词里应该有「翻了一下设定本和旧稿，找到这些相关段落」，
+但实际从来没有这一段。没有任何报错，单测也全绿。
+
+**根因**：
+
+    // continue.ts
+    if (c.get("novelpad.rag.enabled") && this.rag?.isIndexed) { ... }
+
+    // manager.ts
+    get isIndexed(): boolean {
+      return !!this.index && this.index.size > 0;
+    }
+    async ensure(): Promise<VectorIndex | undefined> {
+      if (this.index) return this.index;
+      ...
+      this.index = VectorIndex.load(file, this.embedding);   // ← 只有这里赋值
+      return this.index;
+    }
+
+`this.index` 是**惰性**的：只有调过 `ensure()` 才会被赋值。而
+`isIndexed` 是同步 getter，读的是这个字段。于是：
+
+    首次续写 → isIndexed === false → 整段 RAG 被跳过
+    永远没人调 ensure() → index 永远是 undefined
+    → RAG 一次都没跑过
+
+这是**自锁**：守门函数依赖的字段，只有守门函数放行之后才会被初始化。
+
+**正确做法**：不要在调用前用「准备好了吗」做闸门，直接调用——
+`search()` 内部会 `ensure()`，索引不存在时返回空数组，本身是安全的。
+
+    改成：if (rag) { const hits = await rag.search(...); }
+
+**怎么防**：凡是「先判断能不能用、再调用」的写法，检查那个判断读的
+状态是否需要被调用的函数来初始化。典型的自锁组合：
+
+    同步 getter  ←→  异步 ensure()
+    缓存字段      ←→  懒加载函数
+
+单测抓不到：单测直接调 `search()`，绕过了闸门。真机也抓不到：没有报错，
+只是少了一段 prompt。**只能靠读代码时问一句「这个 flag 由谁设置」**。
 
 ---
 
