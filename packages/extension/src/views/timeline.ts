@@ -19,7 +19,7 @@ let currentStore: ProjectStore | undefined;
 export function openTimeline(store: ProjectStore): void {
   currentStore = store;
   if (!panel) {
-    panel = vscode.window.createWebviewPanel("novelpad.timeline", "NovelPad · 时间线", vscode.ViewColumn.Beside, {
+    panel = vscode.window.createWebviewPanel("novelpad.timeline", "NovelPad · 时间线（Novel git）", vscode.ViewColumn.Beside, {
       enableScripts: true,
       retainContextWhenHidden: true,
     });
@@ -87,7 +87,7 @@ async function pushTimeline(store: ProjectStore): Promise<void> {
   if (!idx.snapshots.length) {
     void panel.webview.postMessage({
       type: "empty",
-      reason: "还没有存过版本。写作时每隔一会儿会自动存一版，也可以手动打一个里程碑。",
+      reason: "Novel git 还没有存过版本。写作时每隔一会儿会自动存一版，也可以手动标一个里程碑。",
     });
     return;
   }
@@ -394,7 +394,7 @@ del { background: color-mix(in srgb, var(--del) 22%, transparent); border-radius
   <div class="head">
     <div class="acts"><button class="btn" id="mk">记录里程碑</button></div>
     <h1 id="title">时间线</h1>
-    <div class="sub" id="sub">读取中…</div>
+    <div class="sub" id="sub">Novel git · 读取中…</div>
     <div class="nums" id="nums"></div>
   </div>
   <div class="filters" id="filters" hidden></div>
@@ -496,7 +496,7 @@ window.addEventListener("message", (e) => {
   const msg = e.data;
   if (msg.type === "empty") {
     $("#main").innerHTML = '<div class="empty">' + esc(msg.reason) + "</div>";
-    $("#sub").textContent = "";
+    $("#sub").textContent = "Novel git";
     $("#nums").innerHTML = "";
     $("#filters").hidden = true;
     return;
@@ -509,7 +509,7 @@ window.addEventListener("message", (e) => {
   if (msg.type === "data") {
     DATA = msg;
     $("#title").textContent = msg.title;
-    $("#sub").textContent = "共 " + msg.overview.total + " 个存档点";
+    $("#sub").textContent = "Novel git · 共 " + msg.overview.total + " 个存档点";
     $("#nums").innerHTML =
       '<div class="n"><b>' + msg.overview.milestone + "</b>里程碑</div>" +
       '<div class="n"><b>' + msg.overview.publish + "</b>发布版</div>" +

@@ -77,6 +77,8 @@
 | `check-fonts.mjs` / `check-font-coverage.mjs` | 字体分片完整性 / 字形覆盖 | 是 |
 | `verify-first-run.mjs` | **真机首启动验收**（9 项 CDP 判据） | 是 |
 | `verify-chat-html.mjs` | Copilot 聊天面板 webview 的 HTML 语法 + 消息协议 | 是 |
+| `check-novel-git.mjs` | 产品名 Novel git 一致性（旧名残留 / 写法 / 界面可见） | 是 |
+| `check-novel-git-selftest.mjs` | 上面那个的判据自检（7 例，含改回重绿） | 是 |
 | `check-docs.mjs` | 文档链接有效 + 索引完整 | 是 |
 
 ### 测试

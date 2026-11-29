@@ -376,6 +376,15 @@ jobs:
       - name: 检查聊天面板 HTML
         run: node shell/scripts/verify-chat-html.mjs
 
+      # 产品名一致性：Novel git 换了名（曾叫「文章版 git」），旧名残留会让
+      # 作者在不同地方看到两个名字；界面一个字都不提则等于没起名。
+      # 这两类都不报错，只能靠机器查。
+      - name: 检查产品名 Novel git
+        run: node shell/scripts/check-novel-git.mjs
+
+      - name: 产品名判据自检
+        run: node shell/scripts/check-novel-git-selftest.mjs
+
       # 构建闸门：push / tag 事件里没有 inputs，`inputs.gulpBuild != false`
       # 会被 null 的隐式转换判成 true，于是每次 push 都产出空壳却全绿。
       # 这段直接从 workflow 抠 bash 正文跑，改 workflow 不用改这里。

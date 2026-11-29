@@ -86,21 +86,21 @@ export function activate(context: vscode.ExtensionContext): void {
       if (!store.root) return void vscode.window.showWarningMessage("请先打开一个作品");
       const label = await vscode.window.showInputBox({
         prompt: "这一版叫什么？（比如「第三章改完雨夜对峙」）",
-        placeHolder: "里程碑名称",
+        placeHolder: "给这一版起个名字",
         validateInput: (v) => (v.trim() ? undefined : "写个名字，以后好找"),
       });
       if (!label) return;
       const note = await vscode.window.showInputBox({ prompt: "备注（可留空）", placeHolder: "这版改了什么" });
       const rec = await version.milestone(label.trim(), note?.trim() || undefined);
       if (rec) {
-        void vscode.window.showInformationMessage(`已存一版：${rec.label}`);
+        void vscode.window.showInformationMessage(`Novel git 已存下这一版：${rec.label}`);
         refreshTimeline();
       }
     }),
     vscode.commands.registerCommand("novelpad.version.saveNow", async () => {
       await version.flush("manual");
       refreshTimeline();
-      void vscode.window.showInformationMessage("已存档");
+      void vscode.window.showInformationMessage("Novel git 已存档");
     }),
     // 「只看 AI 改过的地方」：打开时间线并直接切筛选
     vscode.commands.registerCommand("novelpad.version.aiOnly", () => {

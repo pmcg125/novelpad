@@ -97,7 +97,7 @@
       },
       {
         "command": "novelpad.newCharacter",
-        "title": "Novelpad: 新建角色",
+        "title": "NovelPad: 新建角色",
         "icon": "$(add)"
       },
       {
@@ -238,24 +238,24 @@
       },
       {
         "command": "novelpad.focusMode",
-        "title": "NovelPad: 专注模式",
+        "title": "专注模式",
         "category": "NovelPad"
       },
       {
         "command": "novelpad.timeline",
-        "title": "NovelPad: 时间线（改稿历史）",
+        "title": "时间线（Novel git 改稿历史）",
         "category": "NovelPad",
         "icon": "$(history)"
       },
       {
         "command": "novelpad.version.milestone",
-        "title": "NovelPad: 存一版（里程碑）",
+        "title": "存一版（标个里程碑）",
         "category": "NovelPad",
         "icon": "$(bookmark)"
       },
       {
         "command": "novelpad.version.saveNow",
-        "title": "NovelPad: 立即存档",
+        "title": "立即让 Novel git 存档",
         "category": "NovelPad"
       },
       {
@@ -330,73 +330,73 @@
       },
       {
         "command": "novelpad.branch.new",
-        "title": "NovelPad: 新建支线（分工合写）",
+        "title": "新建支线（分工合写）",
         "category": "NovelPad",
         "icon": "$(git-branch)"
       },
       {
         "command": "novelpad.branch.open",
-        "title": "NovelPad: 并回主稿",
+        "title": "并回主稿",
         "category": "NovelPad",
         "icon": "$(git-merge)"
       },
       {
         "command": "novelpad.branch.openWorktree",
-        "title": "NovelPad: 在新窗口打开支线",
+        "title": "在新窗口打开支线",
         "category": "NovelPad",
         "icon": "$(empty-window)"
       },
       {
         "command": "novelpad.branch.remove",
-        "title": "NovelPad: 删除支线",
+        "title": "删除支线",
         "category": "NovelPad",
         "icon": "$(trash)"
       },
       {
         "command": "novelpad.branch.refresh",
-        "title": "NovelPad: 刷新支线列表",
+        "title": "刷新支线列表",
         "category": "NovelPad",
         "icon": "$(refresh)"
       },
       {
         "command": "novelpad.version.undoAI",
-        "title": "NovelPad: 撤销这次 AI 续写",
+        "title": "撤销这次 AI 续写",
         "category": "NovelPad",
         "icon": "$(discard)"
       },
       {
         "command": "novelpad.version.aiOnly",
-        "title": "NovelPad: 只看 AI 改过的地方",
+        "title": "只看 AI 改过的地方",
         "category": "NovelPad",
         "icon": "$(sparkle)"
       },
       {
         "command": "novelpad.studio",
-        "title": "NovelPad: 回到书房",
+        "title": "回到书房",
         "category": "NovelPad",
         "icon": "$(home)"
       },
       {
         "command": "novelpad.host.connect",
-        "title": "NovelPad: 连接到 GitHub",
+        "title": "连接到 GitHub",
         "category": "NovelPad",
         "icon": "$(cloud-upload)"
       },
       {
         "command": "novelpad.host.push",
-        "title": "NovelPad: 备份到云端",
+        "title": "备份到云端",
         "category": "NovelPad",
         "icon": "$(cloud-upload)"
       },
       {
         "command": "novelpad.host.pull",
-        "title": "NovelPad: 从云端取回",
+        "title": "从云端取回",
         "category": "NovelPad",
         "icon": "$(cloud-download)"
       },
       {
         "command": "novelpad.host.status",
-        "title": "NovelPad: 托管状态",
+        "title": "托管状态",
         "category": "NovelPad",
         "icon": "$(cloud)"
       }

@@ -119,7 +119,7 @@ shell/scripts/check-*.mjs / verify-*.mjs            静态守卫
 注：截图里的「Your NovelPad installation appears to be corrupt」是**测试产物
 必然出现**的——本地手工改过运行时文件，checksums 对不上。真实构建里补丁在
 gulp 之前应用、checksums 在编译之后计算，不会有这个提示（见 `LESSONS.md` #1）。
-| M8 版本与共创 | ✅ | V1~V5 全部落地：时间线、diff、批注、支线、AI 分账、托管 |
+| M8 版本与共创 | ✅ | **Novel git**：时间线、diff、批注、支线、AI 分账、托管 |
 
 ### 3.1 创作基础
 
@@ -324,18 +324,25 @@ Key 存取已改为 SecretStorage。真机验证：`settings.json` 无明文、
 | 首启动信任弹窗 | `security.workspace.trust.enabled` 默认 true | 补丁改默认值 false |
 | 首启动英文界面 | `argv.json` 与 `languagepacks.json` 都在「读取时还不存在」 | 单一 bootstrap 补两份文件 |
 
-### 3.6 版本管理与共创（M8）
+### 3.6 Novel git（版本管理）+ 共创（M8）
+
+**Novel git** 是这套系统的产品名：作者的稿子有一个自动存档的版本库，
+他不需要知道底下是 git。名字的用处是让文案有个指代（「Novel git 已存档」），
+而不是说「快照」「ref」「提交」。
 
 | 能力 | 状态 |
 |---|---|
 | 自动存档（空闲 / 切章 / 关窗） | ✅ 每章保留 20 个 |
 | 里程碑（作者「存一版」） | ✅ 推进主干 |
-| 时间线（按天分组、自动存档折叠） | ✅ |
+| 时间线（按天分组、自动存档折叠） | ✅ 面板标题带 Novel git |
 | 段落级 + 字级 diff、未变段落折叠 | ✅ |
 | 编辑批注（波浪线、悬停线程、接受建议） | ✅ |
 | 支线（worktree、按章并回主稿） | ✅ |
 | AI 分账（撤销这次续写） | ✅ |
 | GitHub 一键连接 / 备份 / 取回 | ✅ |
+
+代码位置：`packages/core/src/version/`（11 个文件，131 KB，是最大的内核模块）。
+名字一致性由 `check-novel-git.mjs` 守卫（7 项 + 7 例自检）。
 
 ---
 

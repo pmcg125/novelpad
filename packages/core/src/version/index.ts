@@ -1,7 +1,11 @@
 /**
- * 版本管理内核（M8）：git 后端 + 快照 / diff / 批注。
+ * Novel git —— 版本管理内核（M8）。
+ *
+ * 「Novel git」是这个模块对外的产品名。作者不需要知道 git 是什么，
+ * 他只需要「存一版」「回到昨天」「这条是 AI 写的」这些动作。
  *
  *   repo.ts      与 git 对话（execFile，无依赖）
+ *   layout.ts    ref 命名空间与仓库布局
  *   snapshot.ts  三类快照的建/读/清理 + 本地索引
  *   diff.ts      段落级 + 字级 diff
  *   annotate.ts  批注锚定与四级退让
