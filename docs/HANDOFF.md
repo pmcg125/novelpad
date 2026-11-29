@@ -86,29 +86,37 @@ host 页，真正的用户 HTML 在内层 `#active-frame` 里。
 6 个按钮、进度环、章节列表，`acquireVsCodeApi` 是 `function`。
 详见 `LESSONS.md` #14（已改写为「测量失误」）。
 
-### 待做（P0，2026-11-28 新查出的）
+### 已完成（2026-11-29）：Copilot 真模型联调
 
-**三块 AI 功能（Copilot / RAG / 决策）从未对着真模型跑通过一次。**
+**M3 Copilot 已真机跑通**，不再是 mock。测试地址 `127.0.0.1:8788/v1`，
+key `11223344`，模型 `deepseek-v4.1-flash`。
 
-代码、命令、快捷键、Code Action、AI 分账全都接好了，单测 45 过 9 skip，
-但 9 个 skip 全是真实 API 用例，全仓库没有任何跑过它们的记录。也就是说
-**「M3/M4/M5 ✅」这个结论只建立在 mock 上**。
+跑通的链路：流式（reasoning + content 分离）→ 多轮 → 设定接地 →
+401 报错 → 插入正文（只取代码块）→ AI 分账（`origin.kind=ai`）。
 
-细表见 `STATUS.md` §3.4.1。四个接线缺口（第 4 个本轮已修）：
+过程中修了两个真 bug（都记进 LESSONS）：
+
+1. **#25** 点聊天面板时 `activeTextEditor` 变 undefined → 「插入正文」失效。
+   改为提前记住最后一个编辑器 + 光标位置。
+2. **#26** 插入时把 AI 的对话腔（「这么起手试试」「小提醒：…」）写进稿子。
+   改为提示词要求正文放进代码块 + 插入时只取围栏内容。
+   顺带修了「光标在 frontmatter 里导致写坏 YAML 头」。
+
+### 待做（P0）：RAG 与决策仍无凭据
+
+`M4 RAG` / `决策` 仍是 `✅*`——需要 DashScope 的 `workspaceId`，本机没有。
+`novelpad.rag.apiKey` 可以填，但 `workspaceId` 缺省是 `""`，会拼出
+`https://.cn-beijing.maas...` 这种无效 URL（LESSONS §3.4.1 第 1 条）。
+
+最省事的路径：拿到 workspaceId 后跑
+`NOVLEPAD_EMBED_TEST=1 NOVLEPAD_DECISION_TEST=1 node ...e2e.mjs`。
+没有的话，先做「缺 workspaceId 时给出明确提示」——不依赖凭据就能验。
+
+细表见 `STATUS.md` §3.4.1。剩余三个接线缺口（第 4 个已修）：
 
 1. `workspaceId` 缺省 `""` → Rerank 静默降级、决策报错难懂
 2. Provider / Reranker 是 `??=` 缓存 → 改配置要重载窗口
 3. `rag.apiKey` 明文存 settings（Copilot 走 SecretStorage）
-4. ~~图谱「问 Copilot」丢角色名~~ —— **已修**：改为带角色名调起聊天面板
-
-> 聊天面板（`STATUS.md` §3.2.1）让 Copilot 第一次有了常驻可见界面，但
-> **仍未对着真模型跑通过**——无 key 时验证只到「界面 + 握手 + 报错路径」。
-> 真联调仍需要凭据。
-
-最省事的验证路径：本机真要三个 key（LLM / DashScope / workspaceId），
-填好后跑 `NOVLEPAD_LLM_TEST=1 node packages/extension/scripts/e2e.mjs`，
-一次把三块全验了。没有 key 的话，先做「缺 workspaceId 时给出明确提示」
-这条——它不依赖任何凭据就能验。
 
 ### 待做（P1，功能主线）
 
@@ -174,7 +182,7 @@ host 页，真正的用户 HTML 在内层 `#active-frame` 里。
 AGENTS.md              AI 代理工作流程（全局约定在 ~/.config/opencode/AGENTS.md）
 docs/INDEX.md          ← 所有文档的入口，找不到东西先看这个
 docs/STATUS.md         现在做到哪一步（快照，只写现状）
-docs/LESSONS.md        踩过的坑（24 条，#14「书房空白」已撤销为误判）
+docs/LESSONS.md        踩过的坑（26 条，#14「书房空白」已撤销为误判）
 docs/HANDOFF.md        本文件
 docs/PLAN.md           产品计划与里程碑
 docs/PLAN-UI.md        界面设计

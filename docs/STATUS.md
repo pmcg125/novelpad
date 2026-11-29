@@ -86,15 +86,19 @@ shell/scripts/check-*.mjs / verify-*.mjs            静态守卫
 | M0 基建 | ✅ | monorepo、章节模型、frontmatter、示例作品 |
 | M1 导出 | ✅ | TXT / DOCX、Profile、CLI（PDF 未做） |
 | M2 设定库 | ✅ | 树视图、lint、补全 / 悬浮 / 双链跳转、Schema、主题 |
-| M3 Copilot | ✅* | `Alt+\` 续写、改写动作、设定问答、角色卡草稿、推理可见 |
+| M3 Copilot | ✅ | `Alt+\` 续写、改写动作、设定问答、角色卡草稿、推理可见、**右侧聊天（已真机联调）** |
 | M4 RAG | ✅* | Embedding + 增量索引 + Rerank + 决策模型审查 / 裁决 |
 | M5 图谱 | ✅ | 关系云图、剧情发展链、伏笔开合（纯规则，不调模型） |
 | M6 壳 | ✅ | 源码 overlay + 补丁 + Windows 完整构建 |
 | M7 界面 | ✅ | L1~L5 全部落地：品牌、挂载点、皮肤、排版、书房 |
 
 > **`✅*` 的含义**：代码与命令全部接好、单测绿，但真实 API 用例默认
-> 跳过，**从未对着真模型跑通过一次**。详见 §3.4.1。M5 图谱是纯规则，
-> 不依赖模型，所以没有星号。
+> 跳过，**尚未对着真模型跑通过**。详见 §3.4.1。
+>
+> **2026-11-29 更新**：M3 Copilot 已去星号——聊天面板对着真实网关
+> （`127.0.0.1:8788`）+ 真实 key 完成了流式、多轮、接地、401、插入、
+> AI 分账全链路联调。M4 RAG 与决策仍带星号（需要 DashScope 的
+> workspaceId，本机没有）。M5 图谱是纯规则，不依赖模型。
 
 ### 3.0 界面实测（2026-11-28 23:20，真产物 + CDP 截图）
 
@@ -156,10 +160,23 @@ gulp 之前应用、checksums 在编译之后计算，不会有这个提示（�
 | 停止 / 换 Key | 生成中按钮变「停止」（AbortController）；未配 Key 顶部黄条 + 错误气泡带「配置 Key」 |
 | 入口 | 命令 4 条（chat/chatToggle/chatClose/askAbout）+ `Ctrl+Alt+C` + 编辑器右键 2 项；图谱「问 Copilot」改为带角色名调起（修了上轮「丢名字」缺口） |
 
-实测（真产物 + CDP 探针，全程本地，未触发 CI / 未下载产物，2026-11-29 00:2x）：
+实测（真产物 + 真实网关 `127.0.0.1:8788` + 真实 key，2026-11-29）：
 面板渲染、meta 显示书名/模型、4 个建议芯片、输入框可打字；ready 握手使
-「带预置问题新建面板」不丢问题（`hasHandshake: true`）；无 Key 时正确报
-「需要配置 API Key」+ 黄条。
+「带预置问题新建面板」不丢问题；无 Key 时正确报「需要配置 API Key」+ 黄条。
+
+**真模型联调已通过**（这是第一次真正跑通，不再是 mock）：
+
+| 项 | 结果 |
+|---|---|
+| 流式分离 | reasoning 182 字 + content 120 字，首字 926ms、总 2.2s |
+| 小说家口吻 | 「**作者**在问林晚目前掌握的信息。我得按设定事实说，别扩写。」无「用户」 |
+| 接地 | 「至于更细的内情，**设定里没写，别急着替她补全**」 |
+| 内容正确 | 准确引用「父亲的事」「信件」「清风茶馆」「第三章」 |
+| 多轮 | 保留「她=林晚」的指代 |
+| 401 | 抛 `LLMError`，status=401 |
+| 插入正文 | 只取代码块，剔除「小提醒」等对话腔（见 LESSONS #26） |
+| AI 分账 | 插入后快照 `origin.kind=ai`、`model=deepseek-v4.1-flash` |
+| 插入位置 | 自动避开 frontmatter（见 LESSONS #25） |
 
 颜色（本地探针 `getComputedStyle` 定论，夜墨）：4 个新变量全部命中 NovelPad
 定义值——`inputValidation-errorBackground` = `rgba(229,88,107,0.15)`、
@@ -172,7 +189,7 @@ gulp 之前应用、checksums 在编译之后计算，不会有这个提示（�
 > `inputValidation.errorBackground` 后探针才命中。
 
 守卫：`verify-chat-html.mjs`（webview 脚本语法 + 消息协议对齐）；`check-themes`
-13/13。两者已接 CI（CI 本次未触发）。
+13/13；`chat-rules.test.ts` 17 例（围栏提取 + frontmatter 避让）。
 
 ### 3.3 RAG 与决策
 
