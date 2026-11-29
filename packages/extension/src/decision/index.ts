@@ -4,6 +4,7 @@
 import * as vscode from "vscode";
 import { RagManager } from "../rag/manager";
 import { DecisionFeature } from "./feature";
+import { migrateKeyToSecret, promptDashScopeKey } from "../features/dashscope-creds";
 import type { ProjectStore } from "../store";
 import type { ContinuationFeature } from "../copilot/continue";
 
@@ -12,16 +13,23 @@ export function registerRagAndDecision(
   store: ProjectStore,
   continuation: ContinuationFeature,
 ): { rag: RagManager; decision: DecisionFeature } {
-  const rag = new RagManager(store);
-  const decision = new DecisionFeature(store);
-  continuation.rag = rag;
-  continuation.decider = decision.provider();
+  const rag = new RagManager(store, context.secrets);
+  const decision = new DecisionFeature(store, context.secrets);
+
+  // SecretStorage 是异步的，先把凭据读进来再接线
+  void (async () => {
+    await decision.refresh();
+    continuation.rag = rag;
+    continuation.decider = decision.provider();
+  })();
 
   // 设置变化时刷新 decider
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration("novelpad.decision") || e.affectsConfiguration("novelpad.rag")) {
-        continuation.decider = decision.provider();
+        void decision.refresh().then(() => {
+          continuation.decider = decision.provider();
+        });
       }
     }),
   );
@@ -29,6 +37,19 @@ export function registerRagAndDecision(
   const d: vscode.Disposable[] = [
     rag,
     decision,
+    // 百炼 Key 存 SecretStorage（不进 settings.json、不被 Settings Sync 带走）
+    vscode.commands.registerCommand("novelpad.rag.setApiKey", async () => {
+      await promptDashScopeKey(context.secrets);
+      await decision.refresh();
+      continuation.decider = decision.provider();
+    }),
+    // 把老用户填在 settings 里的 key 迁到 SecretStorage
+    vscode.commands.registerCommand("novelpad.rag.migrateKey", async () => {
+      const moved = await migrateKeyToSecret(context.secrets);
+      if (!moved) void vscode.window.showInformationMessage("NovelPad：settings 里没有需要迁移的 Key");
+      await decision.refresh();
+      continuation.decider = decision.provider();
+    }),
     vscode.commands.registerCommand("novelpad.rag.rebuild", () => rag.rebuild()),
     vscode.commands.registerCommand("novelpad.rag.search", async () => {
       const q = await vscode.window.showInputBox({ prompt: "在作品里检索（相似场景 / 设定）", placeHolder: "如：残念对过去的态度" });

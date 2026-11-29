@@ -11,6 +11,8 @@ import {
   type AttributeConflict,
 } from "@novelpad/core";
 import type { ProjectStore } from "../store";
+import { decisionCredentials } from "../features/creds-rules";
+import { readDashScopeEnv, type DashScopeEnv } from "../features/dashscope-creds";
 
 export const DECISION_CFG = {
   enabled: "novelpad.decision.enabled",
@@ -21,24 +23,71 @@ export const DECISION_CFG = {
 export class DecisionFeature implements vscode.Disposable {
   private readonly collection: vscode.DiagnosticCollection;
   private _provider: DecisionProvider | undefined;
+  /** 建 _provider 时用的凭据，变了就重建（改设置不用重载窗口） */
+  private _providerKey: string | undefined;
+  private _providerWs: string | undefined;
+  /**
+   * 上一次读到的凭据。SecretStorage 是异步的，而 provider() 被同步调用
+   * （continuation.decider 就在等它），所以这里缓存一份，由 refresh()
+   * 在激活 / 配置变更时更新。
+   */
+  private env: DashScopeEnv = { apiKey: "", workspaceId: "", source: "none" };
 
-  constructor(private readonly store: ProjectStore) {
+  constructor(private readonly store: ProjectStore, private readonly secrets: vscode.SecretStorage) {
     this.collection = vscode.languages.createDiagnosticCollection("novelpad-decision");
   }
 
-  /** 创建决策 Provider（apiKey 复用 rag.apiKey，都是 DashScope） */
+  /** 重新读凭据（激活时、改配置时、设完 Key 后调用） */
+  async refresh(): Promise<void> {
+    this.env = await readDashScopeEnv(this.secrets);
+    // key/workspace 变了就丢掉旧 provider，下次 provider() 重建
+    if (this._provider && (this._providerKey !== this.env.apiKey || this._providerWs !== this.env.workspaceId)) {
+      this._provider = undefined;
+    }
+  }
+
+  /**
+   * 创建决策 Provider（与 RAG 共用同一个百炼 key）。
+   *
+   * 返回 undefined 表示「现在还不能用」，调用方负责提示。
+   * 两种情况都返回 undefined：
+   *   - 没填 key
+   *   - 没填 workspaceId（缺省会拼出 https://.cn-beijing.maas... 这种无效 URL，
+   *     报出来是 HTTP 错误，作者根本看不出是「少填了一个字段」）
+   */
   provider(): DecisionProvider | undefined {
-    const c = vscode.workspace.getConfiguration();
-    const apiKey = c.get<string>("novelpad.rag.apiKey", "");
-    if (!apiKey) return undefined;
+    const creds = decisionCredentials({ apiKey: this.env.apiKey, workspaceId: this.env.workspaceId });
+    if (!creds.usable) return undefined;
+
+    const { apiKey, workspaceId } = creds;
+
+    // 缓存失效条件：key 或 workspace 变了要重建，否则作者改完设置
+    // 还得重载窗口才生效（这曾是 §3.4.1 的缺口 2）
+    if (this._provider && (this._providerKey !== apiKey || this._providerWs !== workspaceId)) {
+      this._provider = undefined;
+    }
     if (!this._provider) {
       this._provider = new DecisionProvider({
-        workspaceId: c.get<string>(DECISION_CFG.workspaceId, "WORKSPACE_REDACTED"),
+        workspaceId,
         apiKey,
-        model: c.get<"decision-model" | "decision-model-preview">(DECISION_CFG.model, "decision-model"),
+        model: vscode.workspace.getConfiguration().get<"decision-model" | "decision-model-preview">(DECISION_CFG.model, "decision-model"),
       });
+      this._providerKey = apiKey;
+      this._providerWs = workspaceId;
     }
     return this._provider;
+  }
+
+  /** 缺什么就说什么，不要笼统说「需要 API Key」 */
+  private promptKey(): void {
+    const creds = decisionCredentials({ apiKey: this.env.apiKey, workspaceId: this.env.workspaceId });
+    const target = creds.missing.includes("apiKey") ? undefined : DECISION_CFG.workspaceId;
+    void vscode.window.showWarningMessage(creds.hint, "去设置").then((r) => {
+      if (!r) return;
+      // 缺 key 时走输入框（存 SecretStorage），缺空间 ID 才开设置页
+      if (target === undefined) void vscode.commands.executeCommand("novelpad.rag.setApiKey");
+      else void vscode.commands.executeCommand("workbench.action.openSettings", target);
+    });
   }
 
   /** 审查当前章节：分段请求，结果进 Problems */
@@ -165,12 +214,6 @@ export class DecisionFeature implements vscode.Disposable {
       } catch (e) {
         void vscode.window.showErrorMessage(`裁决失败：${(e as Error).message}`);
       }
-    });
-  }
-
-  private promptKey(): void {
-    void vscode.window.showWarningMessage("决策模型需要阿里云 DashScope API Key", "打开设置").then((r) => {
-      if (r) void vscode.commands.executeCommand("workbench.action.openSettings", "novelpad.rag");
     });
   }
 

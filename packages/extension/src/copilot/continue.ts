@@ -63,7 +63,12 @@ export class ContinuationFeature {
     const chars = ctx.characters.map((x) => x.name);
 
     // RAG：用光标前最近文字做查询，找相似场景和相关设定
-    if (c.get<boolean>("novelpad.rag.enabled", true) && this.rag?.isIndexed) {
+    //
+    // 注意：不要用 `this.rag.isIndexed` 做前置判断。它是同步 getter，
+    // 读的是 `this.index`，而 index 只有调用 ensure() 之后才会被赋值——
+    // 首次续写时 isIndexed 恒为 false，RAG 等于从未生效。
+    // search() 内部会 ensure()，索引不存在时返回空数组，直接调是安全的。
+    if (c.get<boolean>("novelpad.rag.enabled", true) && this.rag) {
       try {
         const query = before.replace(/\s+/g, " ").slice(-200);
         const hits = await this.rag.search(query, { topK: 4 });

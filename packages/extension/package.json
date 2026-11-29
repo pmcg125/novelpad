@@ -191,6 +191,14 @@
         "icon": "$(database)"
       },
       {
+        "command": "novelpad.rag.setApiKey",
+        "title": "NovelPad: 设置百炼 API Key（RAG / 决策共用）"
+      },
+      {
+        "command": "novelpad.rag.migrateKey",
+        "title": "NovelPad: 把百炼 Key 从 settings 迁到安全存储"
+      },
+      {
         "command": "novelpad.rag.search",
         "title": "NovelPad: 检索相似场景与设定"
       },
@@ -747,12 +755,12 @@
         "novelpad.rag.apiKey": {
           "type": "string",
           "default": "",
-          "description": "阿里云 DashScope API Key（Embedding / Rerank / 决策模型共用）。"
+          "description": "百炼（DashScope）API Key。推荐用命令「设置百炼 API Key」存到安全存储；这里填的值只作为兼容保留，建议用「把百炼 Key 从 settings 迁到安全存储」命令迁移。"
         },
         "novelpad.rag.workspaceId": {
           "type": "string",
           "default": "",
-          "description": "百炼业务空间 ID（Rerank 与决策模型需要）。"
+          "description": "百炼业务空间 ID，形如 llm-t6m8ulzq9jo8zss2（不是 API Key）。在百炼控制台「业务空间」概览页可以找到。Rerank 与决策模型需要它；Embedding 不需要。"
         },
         "novelpad.rag.embeddingModel": {
           "type": "string",
@@ -782,7 +790,7 @@
         "novelpad.decision.workspaceId": {
           "type": "string",
           "default": "",
-          "description": "百炼业务空间 ID。"
+          "description": "百炼业务空间 ID，形如 llm-t6m8ulzq9jo8zss2（不是 API Key）。与 novelpad.rag.workspaceId 填同一个值即可。"
         },
         "novelpad.decision.model": {
           "type": "string",
