@@ -28,6 +28,7 @@ import type { ProjectStore } from "../store";
 import type { VersionManager } from "../features/version";
 import { CopilotConfig } from "./config";
 import { collectFacts } from "./qa";
+import { extractInsertable, safeInsertPosition } from "./chat-rules";
 
 const PANEL_VIEW = "novelpad.copilotChat";
 
@@ -37,6 +38,17 @@ let currentStore: ProjectStore | undefined;
 let currentConfig: CopilotConfig | undefined;
 /** 插入正文时要打 AI 来源标记（见 features/version.ts 的 AI 分账） */
 let currentVersion: VersionManager | undefined;
+/**
+ * 最后一个有正文的编辑器。
+ *
+ * 为什么需要它：点击聊天面板时焦点在 webview 上，
+ * `vscode.window.activeTextEditor` 会变成 undefined，「插入正文」就会
+ * 报「先打开一章正文」——但作者明明刚在写。所以要记住最后一次的编辑器。
+ *
+ * 只在「是作品内的 markdown」时更新，避免记住输出面板、设置页之类。
+ */
+let lastDocUri: vscode.Uri | undefined;
+let lastSelection: vscode.Position | undefined;
 
 /** 会话历史（内存级，面板关闭即清；作者要长期留存可复制走） */
 let history: ChatTurn[] = [];
@@ -96,6 +108,33 @@ export function openCopilotChat(
 /** 关闭面板（供 toggle 命令用） */
 export function closeCopilotChat(): void {
   panel?.dispose();
+}
+
+/**
+ * 记住最后一个「作品内的 markdown」编辑器与光标位置。
+ * 由扩展入口在 onDidChangeActiveTextEditor / onDidChangeTextEditorSelection 时调用。
+ */
+export function rememberEditor(uri: vscode.Uri, position: vscode.Position): void {
+  lastDocUri = uri;
+  lastSelection = position;
+}
+
+/** 取出可插入的编辑器：优先当前活跃的，否则回落到记住的那个 */
+async function resolveInsertTarget(): Promise<vscode.TextEditor | undefined> {
+  const active = vscode.window.activeTextEditor;
+  if (active && /\.md$/i.test(active.document.uri.fsPath)) return active;
+
+  if (!lastDocUri) return undefined;
+  // 文档可能已被关闭
+  let doc = vscode.workspace.textDocuments.find((d) => d.uri.toString() === lastDocUri!.toString());
+  if (!doc) {
+    try {
+      doc = await vscode.workspace.openTextDocument(lastDocUri);
+    } catch {
+      return undefined; // 文件已删除
+    }
+  }
+  return vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.One, preserveFocus: true });
 }
 
 export function isCopilotChatOpen(): boolean {
@@ -192,14 +231,50 @@ async function onMessage(store: ProjectStore, config: CopilotConfig, msg: { type
 
   if (msg.type === "insert") {
     // 把某条 assistant 回答插入当前章节光标处（一次可撤销编辑）
-    const text = typeof msg.text === "string" ? msg.text : "";
-    if (!text) return;
-    const editor = vscode.window.activeTextEditor;
+    const raw = typeof msg.text === "string" ? msg.text : "";
+    if (!raw.trim()) return;
+
+    // 只取正文。聊天的「这么起手试试」「小提醒：…」是交谈，不是稿子。
+    const { body, fromFence } = extractInsertable(raw);
+    if (!body) return void vscode.window.showWarningMessage("这条回答里没有可插入的正文");
+
+    // 焦点在 webview 上时 activeTextEditor 是 undefined，所以要回落到
+    // 「记住的最后一个 markdown 编辑器」。否则作者刚写完、点插入，
+    // 会莫名其妙被告知「先打开一章正文」。
+    const editor = await resolveInsertTarget();
     if (!editor) return void vscode.window.showWarningMessage("先打开一章正文，再插入");
-    await editor.edit((eb) => eb.insert(editor.selection.active, "\n\n" + text.trim() + "\n"), { undoStopBefore: true, undoStopAfter: true });
+
+    // 光标用记住的位置（webview 抢焦点后 editor.selection 不再是作者的）
+    const remembered = lastSelection && editor.document.uri.toString() === lastDocUri?.toString()
+      ? lastSelection
+      : editor.selection.active;
+
+    // 别插进 frontmatter：那会让章节解析整个失败，看起来像「文件丢了」
+    const safeLine = safeInsertPosition(editor.document.getText(), remembered.line);
+    const at = safeLine === remembered.line ? remembered : new vscode.Position(safeLine, 0);
+
+    const inserted = await editor.edit(
+      (eb) => eb.insert(at, "\n\n" + body + "\n"),
+      { undoStopBefore: true, undoStopAfter: true },
+    );
+    if (!inserted) {
+      void vscode.window.showWarningMessage("插入失败，文件可能被锁定");
+      return;
+    }
     // 与续写 / 改写一致：这段是 AI 写的，标出来，时间线才能「撤销这次 AI」。
     // 必须在 edit 之后——那时文档已含新内容，flush 才会把它一起存档。
     currentVersion?.markAI(editor.document.uri, { model: vscode.workspace.getConfiguration().get<string>("novelpad.copilot.model") });
+
+    // 反馈插了多少、插的是哪部分：只插代码块时明确说一声，
+    // 作者才知道那句「小提醒」没跟着进稿子。
+    const n = body.length;
+    if (fromFence) {
+      void vscode.window.setStatusBarMessage(`已插入正文 ${n} 字（只取代码块，未含说明）`, 4000);
+      await panel?.webview.postMessage({ type: "inserted", chars: n, fromFence: true });
+    } else {
+      void vscode.window.setStatusBarMessage(`已插入 ${n} 字`, 4000);
+      await panel?.webview.postMessage({ type: "inserted", chars: n, fromFence: false });
+    }
     return;
   }
 
@@ -524,6 +599,24 @@ function shell(): string {
 
   function scroll(){ log.scrollTop = log.scrollHeight; }
 
+  // 轻提示：面板底部浮一行，2.5 秒后消失
+  let toastTimer = null;
+  function toast(text){
+    let el = document.getElementById('toast');
+    if(!el){
+      el = document.createElement('div');
+      el.id = 'toast';
+      el.style.cssText = 'position:fixed;left:12px;right:12px;bottom:96px;padding:6px 12px;border-radius:6px;'
+        + 'background:var(--panel);border:1px solid var(--border);color:var(--muted);font-size:11.5px;'
+        + 'text-align:center;pointer-events:none;transition:opacity .2s;z-index:9;';
+      document.body.appendChild(el);
+    }
+    el.textContent = text;
+    el.style.opacity = '1';
+    if(toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(()=>{ el.style.opacity='0'; }, 2500);
+  }
+
   function send(){
     const t=$("input").value.trim();
     if(!t || streaming) return;
@@ -550,6 +643,7 @@ function shell(): string {
     else if(m.type==="error") { failStream(m.text); }
     else if(m.type==="needKey") { failStream("需要配置 API Key"); showWarn("还没配置 API Key。<a id='setkey'>配置 Key</a>"); }
     else if(m.type==="cleared") { log.innerHTML=""; showEmpty(); }
+    else if(m.type==="inserted") { toast(m.fromFence ? ("已插入正文 "+m.chars+" 字 · 说明没带进去") : ("已插入 "+m.chars+" 字")); }
   });
 
   function showEmpty(){

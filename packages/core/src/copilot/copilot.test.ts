@@ -204,6 +204,18 @@ describe("buildChatMessages（右侧聊天面板）", () => {
     expect(msgs[1]?.content).toBe("这本书讲什么？");
   });
 
+  it("system 带「小说作者口吻」约束，禁止 AI 助手姿态", () => {
+    const msgs = buildChatMessages({ question: "q" });
+    const sys = msgs[0]?.content ?? "";
+    // 思考方式必须在场（实测缺了它推理会冒出「用户问…」）
+    expect(sys).toContain("小说作者的口吻");
+    expect(sys).toContain("不要出现「用户」");
+    // 回答规则里也要堵一次
+    expect(sys).toContain("不要说「用户」");
+    // 接地的硬要求
+    expect(sys).toContain("设定里没提到");
+  });
+
   it("多轮历史按原顺序插在 system 之后、本轮问题之前", () => {
     const msgs = buildChatMessages({
       history: [

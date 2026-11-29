@@ -8,7 +8,7 @@ import { ContinuationFeature, getLastReasoning } from "./continue";
 import { EditActions } from "./edit";
 import { QaFeature, collectFacts } from "./qa";
 import { showReasoning } from "./reasoning";
-import { askCopilotChat, closeCopilotChat, isCopilotChatOpen, openCopilotChat, refreshCopilotChat } from "./chat";
+import { askCopilotChat, closeCopilotChat, isCopilotChatOpen, openCopilotChat, refreshCopilotChat, rememberEditor } from "./chat";
 import type { ProjectStore } from "../store";
 import type { VersionManager } from "../features/version";
 
@@ -126,6 +126,31 @@ export function registerCopilot(
     store.onDidChange(() => refreshCopilotChat()),
     vscode.window.onDidChangeActiveTextEditor(() => refreshCopilotChat()),
   );
+
+  // 记住「最后一个作品内 markdown 编辑器 + 光标位置」。
+  //
+  // 为什么放在这里而不是 panel 内部：点聊天面板时 webview 会抢走焦点，
+  // 那一刻 activeTextEditor 变成 undefined。如果等到点「插入正文」才去读，
+  // 就永远是 undefined —— 作者会收到「先打开一章正文」这种莫名其妙的提示，
+  // 而他明明刚写完。所以要在**焦点还在一章的编辑器上时**就记下来。
+  const remember = (editor: vscode.TextEditor | undefined) => {
+    if (!editor) return;
+    const p = editor.document.uri.fsPath;
+    if (!/\.md$/i.test(p)) return;
+    // 只记作品内的（章节 / 设定 / 世界观），不记别的项目文件
+    const root = store.root?.fsPath;
+    if (root && !p.startsWith(root)) return;
+    rememberEditor(editor.document.uri, editor.selection.active);
+  };
+  remember(vscode.window.activeTextEditor);
+  context.subscriptions.push(
+    vscode.window.onDidChangeActiveTextEditor(remember),
+    // 光标移动也要跟，否则插入位置会停在很久以前
+    vscode.window.onDidChangeTextEditorSelection((e) => {
+      if (e.textEditor.document.uri.fsPath === vscode.window.activeTextEditor?.document.uri.fsPath) remember(e.textEditor);
+    }),
+  );
+
   return { continuation };
 }
 
