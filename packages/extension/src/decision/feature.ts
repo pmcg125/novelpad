@@ -13,6 +13,7 @@ import {
 import type { ProjectStore } from "../store";
 import { decisionCredentials } from "../features/creds-rules";
 import { readDashScopeEnv, type DashScopeEnv } from "../features/dashscope-creds";
+import { resolveEditor } from "../features/active-editor";
 
 export const DECISION_CFG = {
   enabled: "novelpad.decision.enabled",
@@ -92,10 +93,16 @@ export class DecisionFeature implements vscode.Disposable {
 
   /** 审查当前章节：分段请求，结果进 Problems */
   async reviewActiveChapter(): Promise<void> {
-    const editor = vscode.window.activeTextEditor;
     const project = this.store.project;
+    if (!project) return void vscode.window.showWarningMessage("请先打开一部作品");
+
+    // 只认章节文件（chapters/*.md）。用 resolveEditor 而不是 activeTextEditor：
+    // 命令从命令面板触发时焦点已离开编辑器，activeTextEditor 会是 undefined
+    //（与 LESSONS #25 同一个坑）。
+    const editor = await resolveEditor((doc) => project.chapters.some((c) => c.path === doc.uri.fsPath));
+    if (!editor) return void vscode.window.showWarningMessage("当前文件不是章节（chapters/*.md）");
+
     const decider = this.provider();
-    if (!editor || !project) return void vscode.window.showWarningMessage("请先打开一部作品的章节");
     if (!decider) return void this.promptKey();
     const chapter = project.chapters.find((c) => c.path === editor.document.uri.fsPath);
     if (!chapter) return void vscode.window.showWarningMessage("当前文件不是章节（chapters/*.md）");
@@ -169,9 +176,14 @@ export class DecisionFeature implements vscode.Disposable {
 
   /** 冲突裁决面板：解析选中的冲突文本 → 决策 */
   async resolveSelection(): Promise<void> {
+    // 这条命令**必须**有选区（要解析选中文字里的多个版本），
+    // 所以不能用记忆位置回落——从命令面板触发时没有选区是合理的。
+    // 但提示要说清楚「先在编辑器里选中」，而不是笼统的「先选中一段」。
     const editor = vscode.window.activeTextEditor;
     const decider = this.provider();
-    if (!editor || editor.selection.isEmpty) return void vscode.window.showInformationMessage("先选中一段冲突描述（含多个版本与来源）");
+    if (!editor || editor.selection.isEmpty) {
+      return void vscode.window.showInformationMessage("请在正文里选中一段冲突描述（含多个版本与来源），再执行这条命令");
+    }
     if (!decider) return void this.promptKey();
     const text = editor.document.getText(editor.selection);
     // 从「- 值【来源】」或「- **值**：说明【来源】」的行里抽版本

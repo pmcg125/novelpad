@@ -29,6 +29,7 @@ import type { VersionManager } from "../features/version";
 import { CopilotConfig } from "./config";
 import { collectFacts } from "./qa";
 import { extractInsertable, safeInsertPosition } from "./chat-rules";
+import { rememberedPosition, rememberedUri, resolveEditor } from "../features/active-editor";
 
 const PANEL_VIEW = "novelpad.copilotChat";
 
@@ -38,17 +39,6 @@ let currentStore: ProjectStore | undefined;
 let currentConfig: CopilotConfig | undefined;
 /** 插入正文时要打 AI 来源标记（见 features/version.ts 的 AI 分账） */
 let currentVersion: VersionManager | undefined;
-/**
- * 最后一个有正文的编辑器。
- *
- * 为什么需要它：点击聊天面板时焦点在 webview 上，
- * `vscode.window.activeTextEditor` 会变成 undefined，「插入正文」就会
- * 报「先打开一章正文」——但作者明明刚在写。所以要记住最后一次的编辑器。
- *
- * 只在「是作品内的 markdown」时更新，避免记住输出面板、设置页之类。
- */
-let lastDocUri: vscode.Uri | undefined;
-let lastSelection: vscode.Position | undefined;
 
 /** 会话历史（内存级，面板关闭即清；作者要长期留存可复制走） */
 let history: ChatTurn[] = [];
@@ -108,33 +98,6 @@ export function openCopilotChat(
 /** 关闭面板（供 toggle 命令用） */
 export function closeCopilotChat(): void {
   panel?.dispose();
-}
-
-/**
- * 记住最后一个「作品内的 markdown」编辑器与光标位置。
- * 由扩展入口在 onDidChangeActiveTextEditor / onDidChangeTextEditorSelection 时调用。
- */
-export function rememberEditor(uri: vscode.Uri, position: vscode.Position): void {
-  lastDocUri = uri;
-  lastSelection = position;
-}
-
-/** 取出可插入的编辑器：优先当前活跃的，否则回落到记住的那个 */
-async function resolveInsertTarget(): Promise<vscode.TextEditor | undefined> {
-  const active = vscode.window.activeTextEditor;
-  if (active && /\.md$/i.test(active.document.uri.fsPath)) return active;
-
-  if (!lastDocUri) return undefined;
-  // 文档可能已被关闭
-  let doc = vscode.workspace.textDocuments.find((d) => d.uri.toString() === lastDocUri!.toString());
-  if (!doc) {
-    try {
-      doc = await vscode.workspace.openTextDocument(lastDocUri);
-    } catch {
-      return undefined; // 文件已删除
-    }
-  }
-  return vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.One, preserveFocus: true });
 }
 
 export function isCopilotChatOpen(): boolean {
@@ -240,13 +203,13 @@ async function onMessage(store: ProjectStore, config: CopilotConfig, msg: { type
 
     // 焦点在 webview 上时 activeTextEditor 是 undefined，所以要回落到
     // 「记住的最后一个 markdown 编辑器」。否则作者刚写完、点插入，
-    // 会莫名其妙被告知「先打开一章正文」。
-    const editor = await resolveInsertTarget();
+    // 会莫名其妙被告知「先打开一章正文」。（LESSONS #25）
+    const editor = await resolveEditor((doc) => /\.md$/i.test(doc.uri.fsPath));
     if (!editor) return void vscode.window.showWarningMessage("先打开一章正文，再插入");
 
     // 光标用记住的位置（webview 抢焦点后 editor.selection 不再是作者的）
-    const remembered = lastSelection && editor.document.uri.toString() === lastDocUri?.toString()
-      ? lastSelection
+    const remembered = rememberedPosition() && editor.document.uri.toString() === rememberedUri()?.toString()
+      ? rememberedPosition()!
       : editor.selection.active;
 
     // 别插进 frontmatter：那会让章节解析整个失败，看起来像「文件丢了」
