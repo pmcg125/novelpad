@@ -14,7 +14,7 @@
  *
  *   · bootstrap 执行了，但读的是别的路径（argv.json 不在 userData 下）
  *   · 语言包放进 extensions/ 了，但目录名和 manifest.name 不一致
- *   · 主题设置写了，但扩展压根没激活（受限模式能力没声明）
+ *   · 主题最后生效了，但启动画面或第一帧仍使用 VS Code 配色
  *
  * 这三种都不会报错，界面只是「看起来没做」。只有真启动一次、读真实
  * 计算值才能确认。
@@ -36,7 +36,8 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import http from "node:http";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { setTimeout as sleep } from "node:timers/promises";
 
 /* ============================================================
  * 参数
@@ -48,6 +49,11 @@ const expectLocale = expectIdx >= 0 ? argv[expectIdx + 1] : null;
 const portIdx = argv.indexOf("--port");
 const PORT = portIdx >= 0 ? Number(argv[portIdx + 1]) : 9310;
 
+if (typeof WebSocket !== "function") {
+  console.error("首启动验收需要 Node.js 22 或以上的 WebSocket。");
+  process.exit(2);
+}
+
 if (!appDir) {
   console.error("用法：verify-first-run.mjs <应用根目录> [--expect zh-cn] [--port 9310]");
   process.exit(2);
@@ -55,12 +61,6 @@ if (!appDir) {
 
 const exe = path.join(path.dirname(path.dirname(appDir)), "NovelPad.exe");
 const log = (s) => console.log(`[first-run] ${s}`);
-const sleep = (ms) => {
-  const until = Date.now() + ms;
-  while (Date.now() < until) {
-    /* 同步等待：这个脚本不用 setTimeout，避免与轮询逻辑交错 */
-  }
-};
 
 /* ============================================================
  * 前置：产物必须真的含补丁
@@ -98,76 +98,26 @@ if (expectLocale && (!hasBootstrap || !hasLocaleTpl)) {
   process.exit(4);
 }
 
-/* ============================================================
- * 模拟全新安装：删掉 argv.json + 全新 userData
- *
- * argv.json 在 homedir 下（不是 userData 里），补丁要能在它不存在时
- * 自己造出来。所以这里必须先删掉——不删等于跳过了最关键的一段。
- * ============================================================ */
-const argvFile = path.join(os.homedir(), ".novelpad-ide", "argv.json");
-const argvBackup = fs.existsSync(argvFile) ? fs.readFileSync(argvFile, "utf8") : null;
-if (fs.existsSync(argvFile)) fs.rmSync(argvFile, { force: true });
-log(`已删除 argv.json（${argvBackup === null ? "原本不存在" : "已备份"}）→ 模拟首次安装`);
-
-const userData = fs.mkdtempSync(path.join(os.tmpdir(), "np-firstrun-"));
-
-/* 清场：Electron 单实例锁未释放时新进程会直接退出，
-   表现为端口永远不开（看着像端口问题，实际是进程没起来） */
-try {
-  execFileSync("powershell", ["-NoProfile", "-Command", "Get-Process -Name NovelPad -ErrorAction SilentlyContinue | Stop-Process -Force"], { stdio: "pipe" });
-} catch {
-  /* 没有进程 */
-}
-sleep(3000);
-
-/* ============================================================
- * 启动
- *
- * ── 为什么用环境变量传参，而不是拼引号 ──
- *
- * 踩过两次，都是引号层级：
- *
- *   1. 单引号包参数：`-ArgumentList '--user-data-dir="C:\x"'`
- *      PowerShell 单引号内不解析，但引号会被算进值里，exe 拿到
- *      `"C:\x"`（带引号）→ userData 建到别处 → 后面查文件全找不到，
- *      看起来像「bootstrap 没跑」。
- *
- *   2. 双引号 + 反斜杠转义 `\"`：PowerShell 的转义符是**反引号**不是
- *      反斜杠，`\"` 会被解析成「反斜杠 + 字符串结束」，直接语法错。
- *
- * 两轮都栽在这上面，说明「在 JS 字符串里拼 PowerShell 引号」这条路本身
- * 不可靠。改成：把路径放进环境变量，PowerShell 里用 `$env:NP_UD` 引用。
- * 环境变量不经过 shell 解析，路径里有空格、引号、中文都不会坏。
- *
- * 另外 `-ArgumentList @(...)` 在这个上下文里也踩过（Start-Process 报
- * 「找不到位置参数」），所以改成先把参数拼成一个字符串再传。
- * ============================================================ */
+// Portable 模式把 argv.json、缓存和进程锁一起放进临时目录。
+const portable = fs.mkdtempSync(path.join(os.tmpdir(), "np-firstrun-"));
+const argvFile = path.join(portable, "argv.json");
+const userData = path.join(portable, "user-data");
+log(`模拟首次安装：${portable}`);
 const workDir = process.env.NP_WORKSPACE || "";
 const startedAt = Date.now();
-
-const env = {
-  ...process.env,
-  NP_EXE: exe,
-  NP_UD: userData,
-  NP_PORT: String(PORT),
-  NP_WORKDIR: workDir,
-};
-
-// 拼成单个字符串给 -ArgumentList。PowerShell 里用单引号包住每个片段，
-// 变量在字符串拼接处展开——这样路径里的空格不会被当成参数分隔符。
-const psScript = [
-  "$parts = @()",
-  workDir ? '  $parts += \'"\' + $env:NP_WORKDIR + \'"\'' : "",
-  '  $parts += \'"--user-data-dir=\' + $env:NP_UD + \'"\'',
-  '  $parts += \'"--remote-debugging-port=\' + $env:NP_PORT + \'"\'',
-  '  $parts += \'"--skip-welcome"\'',
-  '  $parts += \'"--skip-release-notes"\'',
-  "Start-Process -FilePath $env:NP_EXE -ArgumentList ($parts -join ' ')",
-]
-  .filter(Boolean)
-  .join("\n");
-
-execFileSync("powershell", ["-NoProfile", "-Command", psScript], { env });
+const app = spawn(exe, [
+  ...(workDir ? [workDir] : []),
+  `--remote-debugging-port=${PORT}`, "--skip-welcome", "--skip-release-notes",
+], { env: { ...process.env, VSCODE_PORTABLE: portable }, stdio: "ignore", windowsHide: true });
+app.on("error", (error) => log(`启动失败：${error.message}`));
+process.on("exit", () => {
+  if (!app.pid || app.exitCode !== null) return;
+  try {
+    execFileSync("taskkill.exe", ["/PID", String(app.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+  } catch {
+    // 应用可能已自行退出。
+  }
+});
 
 /* ============================================================
  * 等窗口：轮询到真能连上，而不是睡固定秒数
@@ -192,7 +142,7 @@ const httpJson = (p) =>
   });
 
 let page = null;
-while (Date.now() - startedAt < 90000) {
+while (Date.now() - startedAt < 90000 && app.pid && app.exitCode === null) {
   try {
     const list = await httpJson("/json/list");
     page = list.find((t) => t.type === "page" && /workbench/i.test(t.url)) ?? null;
@@ -200,30 +150,17 @@ while (Date.now() - startedAt < 90000) {
   } catch {
     /* 端口还没开 */
   }
-  sleep(2000);
+  await sleep(350);
 }
 log(`窗口就绪=${!!page}  耗时 ${Math.round((Date.now() - startedAt) / 1000)}s`);
-if (page) {
-  // 端口开时界面往往还在挂载（扩展激活 + 居中版式重排），再等一会
-  sleep(14000);
-}
-
-/* ============================================================
- * 文件层证据
- * ============================================================ */
-const argvOk = fs.existsSync(argvFile) && /"locale"\s*:\s*"zh-cn"/.test(fs.readFileSync(argvFile, "utf8"));
-const lpExists = fs.existsSync(path.join(userData, "languagepacks.json"));
-const clpExists = fs.existsSync(path.join(userData, "clp"));
-
-let activated = false;
-const logsDir = path.join(userData, "logs");
-if (fs.existsSync(logsDir)) {
+function activationRecorded() {
+  const logsDir = path.join(userData, "logs");
+  if (!fs.existsSync(logsDir)) return false;
   for (const f of fs.readdirSync(logsDir, { recursive: true })) {
     if (!String(f).endsWith("exthost.log")) continue;
-    if (/_doActivateExtension\s+novelpad\.novelpad/.test(fs.readFileSync(path.join(logsDir, String(f)), "utf8"))) {
-      activated = true;
-    }
+    if (/_doActivateExtension\s+novelpad\.novelpad/.test(fs.readFileSync(path.join(logsDir, String(f)), "utf8"))) return true;
   }
+  return false;
 }
 
 /* ============================================================
@@ -232,8 +169,8 @@ if (fs.existsSync(logsDir)) {
 let info = null;
 let shot = null;
 if (page) {
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
   try {
-    const ws = new WebSocket(page.webSocketDebuggerUrl);
     let id = 0;
     const pending = new Map();
     ws.addEventListener("message", (ev) => {
@@ -244,12 +181,23 @@ if (page) {
       }
     });
     const send = (method, params = {}) =>
-      new Promise((res) => {
+      new Promise((res, reject) => {
         const i = ++id;
-        pending.set(i, res);
+        const timer = setTimeout(() => {
+          pending.delete(i);
+          reject(new Error(`CDP ${method} 超时`));
+        }, 10000);
+        pending.set(i, (result) => {
+          clearTimeout(timer);
+          res(result);
+        });
         ws.send(JSON.stringify({ id: i, method, params }));
       });
-    await new Promise((r) => ws.addEventListener("open", r));
+    await new Promise((resolve, reject) => {
+      const deadline = setTimeout(() => reject(new Error("CDP WebSocket 连接超时")), 10000);
+      ws.addEventListener("open", () => { clearTimeout(deadline); resolve(); }, { once: true });
+      ws.addEventListener("error", () => { clearTimeout(deadline); reject(new Error("CDP WebSocket 连接失败")); }, { once: true });
+    });
     await send("Runtime.enable");
     await send("Page.enable");
 
@@ -259,12 +207,14 @@ if (page) {
       "(() => {",
       "  const wb = document.querySelector('.monaco-workbench');",
       "  const cs = wb ? getComputedStyle(wb) : null;",
-      "  const text = document.body.innerText || '';",
+      "  const text = document.body?.innerText || '';",
       "  return {",
       "    lang: document.documentElement.lang,",
       "    menus: [...document.querySelectorAll('.menubar-menu-button')].map(e => e.textContent.trim()).filter(Boolean),",
       "    workbenchClass: wb ? wb.className : null,",
       "    editorBg: cs ? cs.getPropertyValue('--vscode-editor-background').trim() : null,",
+      "    splashBg: performance.getEntriesByName('code/didShowPartsSplash')[0]?.detail?.background,",
+      "    initialTheme: performance.getEntriesByName('novelpad/initialWorkbenchTheme')[0]?.detail,",
       "    margins: document.querySelectorAll('.centered-layout-margin').length,",
       "    hasTrustText: /trust the authors|信任这些文件的作者/i.test(text),",
       "    hasRestricted: /Restricted Mode|受限模式/i.test(text),",
@@ -272,17 +222,28 @@ if (page) {
       "  };",
       "})()",
     ].join("\n");
-    const r = await send("Runtime.evaluate", { expression: probe, returnByValue: true });
-    info = r.result?.result?.value ?? null;
+    // 调试端口开放只代表页面已创建。轮询到主题和界面真正就绪，冷启动标记仍保留。
+    const readyBy = Date.now() + 60000;
+    do {
+      const r = await send("Runtime.evaluate", { expression: probe, returnByValue: true });
+      info = r.result?.result?.value ?? null;
+      if (/novelpad-novelpad-themes/i.test(info?.workbenchClass ?? "") && info?.margins === 2 && activationRecorded()) break;
+      await sleep(350);
+    } while (Date.now() < readyBy && app.exitCode === null);
 
     const s = await send("Page.captureScreenshot", { format: "png" });
     if (s.result?.data) shot = Buffer.from(s.result.data, "base64");
-    ws.close();
   } catch (e) {
     log(`CDP 读取失败：${e.message}`);
+  } finally {
+    ws.close();
   }
 }
 
+const argvOk = fs.existsSync(argvFile) && /"locale"\s*:\s*"zh-cn"/.test(fs.readFileSync(argvFile, "utf8"));
+const lpExists = fs.existsSync(path.join(userData, "languagepacks.json"));
+const clpExists = fs.existsSync(path.join(userData, "clp"));
+const activated = activationRecorded();
 console.log("\n=== 运行时证据 ===");
 console.log(JSON.stringify({ argvOk, lpExists, clpExists, activated, ...info }, null, 2));
 
@@ -297,6 +258,24 @@ if (shot) {
  * ============================================================ */
 const zh = (info?.menus ?? []).filter((m) => /[\u4e00-\u9fa5]/.test(m));
 const checks = [["窗口启动（主进程没崩）", !!page], ["扩展已激活", activated]];
+const themeDirectory = path.join(appDir, "extensions", "novelpad", "themes");
+const themeColors = ["paper", "ink"].flatMap((theme) => {
+  const file = path.join(themeDirectory, `novelpad-${theme}-color-theme.json`);
+  return fs.existsSync(file) ? [JSON.parse(fs.readFileSync(file, "utf8")).colors] : [];
+});
+const normalized = (color) => color?.trim().toLowerCase();
+const finalTheme = themeColors.find((colors) => normalized(colors["editor.background"]) === normalized(info?.editorBg));
+const startupColors = [
+  [info?.splashBg, "editor.background"],
+  [info?.initialTheme?.background, "editor.background"],
+  [info?.initialTheme?.activityBar, "activityBar.background"],
+  [info?.initialTheme?.statusBar, "statusBar.background"],
+];
+checks.push([
+  "启动画面与首屏工作台均使用最终 NovelPad 配色",
+  !!finalTheme && startupColors.every(([actual, key]) => actual && normalized(actual) === normalized(finalTheme[key])),
+  startupColors.map(([actual]) => actual ?? "缺少首帧记录").join(" / "),
+]);
 
 if (expectLocale) {
   checks.push(
@@ -325,16 +304,5 @@ for (const [name, ok, detail] of checks) {
   if (!ok) bad++;
 }
 
-/* ============================================================
- * 收尾：还原 argv.json，杀掉进程
- * ============================================================ */
-try {
-  execFileSync("powershell", ["-NoProfile", "-Command", "Get-Process -Name NovelPad -ErrorAction SilentlyContinue | Stop-Process -Force"], { stdio: "pipe" });
-} catch {
-  /* 已退出 */
-}
-if (argvBackup === null) fs.rmSync(argvFile, { force: true });
-else fs.writeFileSync(argvFile, argvBackup, "utf8");
-log(`已还原 argv.json；用户目录保留 ${userData}（排查用）`);
-
+log(`临时用户目录保留 ${userData}（排查用）`);
 process.exit(bad ? 1 : 0);

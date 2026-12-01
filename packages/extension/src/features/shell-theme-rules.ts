@@ -89,14 +89,8 @@ export function isNovelPadShell(extensionPath: string): boolean {
  *
  * ── 与壳补丁的分工 ──
  *
- * 壳里 `ThemeSettingDefaults` 已经被改成宣纸/夜墨（见 003 补丁），也就是说
- * **这两个键的平台默认值本来就是对的**。这里再写一次是幂等的双保险：
- *
- *   · 壳里：补丁已就位，即使扩展没激活也是宣纸/夜墨
- *   · 标准 VS Code 里：补丁不存在，靠这里写一次（只在用户从未设过主题时）
- *
- * 保留这段写入的价值在于「标准 VS Code 里也要有像样的默认外观」——
- * 那是「同一份扩展、两种宿主」的承诺。
+ * 003 补丁给新壳提供这三个默认值，扩展会跳过已经具备默认值的宿主。
+ * 这些取值也用于兼容旧壳，只有用户未选择主题时才写入。
  */
 export const SHELL_THEME_KEYS = {
   /** 打开「跟随系统」总开关 */
@@ -120,7 +114,7 @@ export function shellThemeValues(): Record<string, string | boolean> {
  * 判断「是否该由我们写主题」。
  *
  * @param alreadyApplied 之前是否已经处理过（globalState）
- * @param userValues    这三个键里用户**显式**写过的那些（键 → 值）
+ * @param userValues    跟随系统、首选主题以及直接主题中的显式配置（键 → 值）
  *
  * 只要用户碰过其中任何一个，就整套不动。
  *

@@ -1,5 +1,5 @@
 /**
- * 壳外观：只有跑在 NovelPad 壳里时才激活自带主题。
+ * 旧版桌面壳的主题兼容。新壳由平台在首屏前应用默认配色。
  *
  * ── 为什么需要这一步 ──
  *
@@ -20,7 +20,7 @@
  *
  * 那是扩展级的默认值，会连标准 VS Code 里的用户一起改主题。
  * 「同一份扩展、两种外观」是硬要求（扩展要能单独装进标准 VS Code），
- * 所以只能在壳里、由扩展主动设一次。
+ * 因此仅对缺少平台默认值的旧桌面壳主动设一次。
  *
  * ── 为什么用 autoDetect 而不是启动时读一次 ──
  *
@@ -50,7 +50,7 @@ import {
 const STATE_KEY = "novelpad.shellThemeApplied";
 
 /**
- * 壳里首次启动时把主题设成「跟随系统 + 两套自带主题」。
+ * 旧壳首次启动时把主题设成「跟随系统 + 两套自带主题」。
  *
  * 返回 true 表示这次真的写了设置（首次），false 表示跳过。
  */
@@ -58,6 +58,8 @@ export async function applyShellTheme(context: vscode.ExtensionContext): Promise
   if (!isNovelPadShell(context.extensionPath)) return false;
 
   const cfg = vscode.workspace.getConfiguration();
+  // 新壳在工作台创建前就已提供这些默认值。旧壳继续兼容首次设置。
+  if (Object.entries(shellThemeValues()).every(([key, value]) => cfg.inspect(key)?.defaultValue === value)) return false;
   const applied = context.globalState.get<boolean>(STATE_KEY) ?? false;
 
   // 只看用户**显式**写过的值（globalValue / workspaceValue）。
@@ -67,6 +69,8 @@ export async function applyShellTheme(context: vscode.ExtensionContext): Promise
     const i = cfg.inspect(key);
     userValues[key] = (i?.globalValue as string | boolean | undefined) ?? (i?.workspaceValue as string | boolean | undefined);
   }
+  const colorTheme = cfg.inspect<string>("workbench.colorTheme");
+  userValues["workbench.colorTheme"] = colorTheme?.workspaceFolderValue ?? colorTheme?.workspaceValue ?? colorTheme?.globalValue;
 
   if (!shouldApplyTheme(applied, userValues)) {
     if (!applied) await context.globalState.update(STATE_KEY, true);

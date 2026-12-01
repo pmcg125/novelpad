@@ -41,11 +41,7 @@ export function activate(context: vscode.ExtensionContext): void {
   let measureTimer: NodeJS.Timeout | undefined;
   context.subscriptions.push({ dispose: () => measureTimer && clearTimeout(measureTimer) });
 
-  // 壳外观：把自带主题设成默认值。
-  //
-  // 这件事必须在第一屏之前做，否则用户先看到一眼默认深色再「跳」成
-  // 宣纸，观感很差。主题写在扩展的 configurationDefaults 里做不到
-  // （那会连标准 VS Code 一起改），只能在这里做一次。
+  // 旧版桌面壳的兼容入口。新壳在工作台启动前已经提供主题默认值。
   void applyShellTheme(context);
   const linter = new Linter(store);
 

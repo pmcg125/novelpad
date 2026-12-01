@@ -6,162 +6,196 @@
 > 维护规则：**每个工作环节结束时更新**，尤其是「正在做什么」和「下一步」。
 > 这部分最容易因上下文压缩而丢失。
 
-**最后更新**：2026-11-29 00:20
+**最后更新**：2026-11-30
+**代码基线**：`main@cf993ce`（本地领先 `origin/main` 12 个提交；工作区另有未提交改动）
+
+**推送前必须处理**：本文件的联调凭据小节曾含疑似真实 API 凭据明文，并进入本地
+Git 提交。工作区的明文已移除，但密钥有效性和完整暴露范围未验证。本次项目了解
+时也曾将其读入工具输出；应按泄露处理，先撤销或轮换，再审慎处理 Git 历史。
+仅删工作区明文不能清除历史。本地 `origin/main` 跟踪引用的当前树未检出相同值，
+但不能证明远端最新状态或历史安全。**处理前不要推送**。
 
 ---
 
-## 零、当前工作区状态
+## 零、三十秒速览
 
-**本轮（右侧 Copilot 聊天面板）改动尚未提交**，按用户「暂不推送」惯例留在本地。
-
-HEAD 是 `6395226`（docs：真机实测 + 撤销书房误判）。在它之上，工作区有未提交改动：
-
-- 新增：`packages/extension/src/copilot/chat.ts`、`shell/scripts/verify-chat-html.mjs`
-- 改动：core（`llm/provider.ts` 接口、`copilot/prompts.ts` 加 `buildChatMessages`、测试）、
-  extension（`copilot/index.ts`、`views/graph.ts`、`package.json`）、CI（`shell-build.yml`）、
-  文档（STATUS / LESSONS / INDEX / HANDOFF）
-
-提交会动 `packages/**` 与 `.github/**`，推送会触发 Shell Build。要不要推、
-要不要先关 `on: push` 触发器，由用户决定。
-
-### 上一批未推送提交（仍未推）
-
-`161542b`（文档落地机制）、`203b52c`（CodeGraph 索引）、`6395226`（界面实测）
-都只在本地。`161542b` 起就动了 `shell/**`，推送即触发 35 分钟构建。
-
----
-
-## 一、本轮做完的事（右侧 Copilot 聊天面板）
-
-把「界面上看不出有 AI」这个最大缺口补上了。详见 `STATUS.md` §3.2.1。
-
-- **形态**：右侧常驻 Webview 面板（`ViewColumn.Beside`）。1.85 扩展 API 不认
-  `secondaryBar`，无法放进真正的右侧辅助栏，这是当前基线唯一可行方案。
-- **流式 + 推理可见**：把 `streamEvents` 提到 `LLMProvider` 接口，气泡实时显示
-  「✎ 在想」批注。
-- **接地**：复用 `assembleContext` + `collectFacts`，无依据答「设定里没提到」。
-- **采纳进分账**：「插入正文」走 `editor.edit` + `version.markAI`，与续写一致。
-- **入口**：`Ctrl+Alt+C`、右键 2 项、命令 4 条；图谱「问 Copilot」改为带角色名
-  调起（顺手修了上轮查出的「丢名字」缺口）。
-- **验证**：真产物 + CDP 截图确认渲染；ready 握手测试 `hasHandshake: true`；
-  新守卫 `verify-chat-html.mjs` 已接 CI；core 427 / extension 207 全绿。
-
-
----
-
-## 二、立刻能接上的下一步
-
-### 待验证（P0）
-
-**`8d6926e` 的主题默认值改动没有在真编译产物上验证过。**
-
-本地验证过的是「手工改运行时的 `workbench.desktop.main.js`」，
-真实构建里补丁在 gulp 之前应用，效果应该一样，但没跑过。
-
-验证方法：
-
-```bash
-# 1. 重新触发构建（或等下次功能提交）
-gh workflow run shell-build.yml --repo pmcg125/NovelPad
-
-# 2. 构建完成后下载产物
-gh run download <run-id> -n NovelPad-windows -D ./ci-artifact
-
-# 3. 解压后跑首启动验收
-node shell/scripts/verify-first-run.mjs <解压目录>/resources/app --expect zh-cn
-
-# 4. 关键：确认首帧就是夜墨，没有蓝色阶段
-#    用 trace-theme-timeline 那套连续采样思路，每 400ms 读一次
+```
+项目        NovelPad —— 基于 VS Code 1.85 源码定制的「作家 IDE」
+范围        Windows MVP
+代码        84 个实现文件 / 667 KB，31 个测试文件
+测试        extension 235 passed；core 纯逻辑 107 passed
+守卫        16 个守卫 + 4 个自检，本地 12/12 全绿
+产物        Windows 壳已构建过一次（NovelPad.exe 155.8 MB）
+状态        功能面 ~85%，可交付度 ~70%
 ```
 
-### 待修（P0）
-
-**~~书房 webview 的 DOM 是空的~~ —— 已撤销，是误判。**
-
-书房一直正常。上一轮读到空内容是因为**测错了 iframe 层级**：VS Code 的
-webview 是双层 iframe，`/json/list` 里 `type: "iframe"` 的 target 是外层
-host 页，真正的用户 HTML 在内层 `#active-frame` 里。
-
-实测（2026-11-28 23:20，真产物 + 示例作品）：书房渲染出 190 字文本、
-6 个按钮、进度环、章节列表，`acquireVsCodeApi` 是 `function`。
-详见 `LESSONS.md` #14（已改写为「测量失误」）。
-
-### 已完成（2026-11-29）：Copilot 真模型联调
-
-**M3 Copilot 已真机跑通**，不再是 mock。测试地址 `127.0.0.1:8788/v1`，
-key `11223344`，模型 `deepseek-v4.1-flash`。
-
-跑通的链路：流式（reasoning + content 分离）→ 多轮 → 设定接地 →
-401 报错 → 插入正文（只取代码块）→ AI 分账（`origin.kind=ai`）。
-
-过程中修了两个真 bug（都记进 LESSONS）：
-
-1. **#25** 点聊天面板时 `activeTextEditor` 变 undefined → 「插入正文」失效。
-   改为提前记住最后一个编辑器 + 光标位置。
-2. **#26** 插入时把 AI 的对话腔（「这么起手试试」「小提醒：…」）写进稿子。
-   改为提示词要求正文放进代码块 + 插入时只取围栏内容。
-   顺带修了「光标在 frontmatter 里导致写坏 YAML 头」。
-
-### 待做（P0）：RAG 与决策还差一个百炼 Key
-
-`workspaceId` 已确认：**`llm-t6m8ulzq9jo8zss2`**（端点探测全返回 401 而非
-404，说明路由正确）。代码侧的三个缺口已全部修掉（见 LESSONS #27 与
-STATUS §3.4.1）：
-
-- workspaceId 校验 + 缺什么说什么
-- 缓存失效（改设置不用重载窗口）
-- Key 迁到 SecretStorage（真机验证 settings.json 无明文）
-
-**只差百炼的 API Key**（格式 `sk-...`，与本地网关的 `11223344` 不是一回事）。
-
-拿到后：
-1. 命令面板「NovelPad: 设置百炼 API Key」→ 粘贴
-2. 设置里填 `novelpad.rag.workspaceId` = `llm-t6m8ulzq9jo8zss2`
-   （`novelpad.decision.workspaceId` 填同一个值）
-3. 命令「建立向量索引（RAG）」→ 「决策模型连接测试」
-
-### 待做（P1，功能主线）
-
-按用户提过的优先级：
-
-1. **PDF 导出**（M9 里唯一有明确用户价值、且纯本地不依赖重编壳）
-2. **PLAN-UI 的 6 项验收**（多半是补验证动作，成本低）
+**一句话**：功能基本齐了，但**最新代码从没上过构建机**，也**没推送**。
 
 ---
 
-## 三、环境与工具
+## 一、现在最该知道的三件事
 
-### 本机特殊之处
+### 1. 12 个提交没推送，处理凭据后推送会触发构建
 
-| 项 | 说明 |
-|---|---|
-| **PowerShell** | 会破坏 UTF-8、不认 `\` 续行、转义符是反引号。改文件用编辑工具 |
-| **产物位置** | `C:\Users\Administrator\AppData\Local\Temp\opencode\np-run\VSCode-win32-x64\` |
-| **示例作品** | `C:\Users\Administrator\AppData\Local\Temp\opencode\np-book`（`examples/cannian` 的副本） |
-| **无 7z/zip** | 无法本地复现打包，只能靠 CI |
-| **vitest** | 需要 `--pool=forks --poolOptions.forks.singleFork=true` |
-| **core 全量测试** | 约 225 秒 |
+```
+cf993ce  docs: 重写交接文档，记录当前真实状态
+83a5fb5  fix(editor): active-editor 公共逻辑
+9515c52  feat(naming): Novel git + 修 16 条命令双前缀
+80fb3bf  docs: 百炼接入参数 + #27
+a06662b  fix(rag,decision): 三个静默缺口 + Key 迁 SecretStorage
+6b241e4  docs: 真机联调结果
+c7781de  fix(copilot): 两个 bug（插入失效 / 正文混对话腔）
+8ee3be5  docs: 聊天面板 + #23/#24
+71d1e8b  feat(copilot): 右侧 Copilot 聊天面板
+6395226  docs: 界面实测 + 撤销书房误判
+203b52c  chore: CodeGraph 索引 gitignore
+161542b  docs: 文档落地机制
+```
 
-### 验证产物用的工具
+`shell-build.yml` 的 `on.push.paths` 包含 `packages/**`，所以**一推就会构建**。
+如果只想推文档、不想烧 35 分钟：把 `on.push.paths` 里的 `packages/**` 去掉，
+或只留 `workflow_dispatch` + `tags`。
 
-临时脚本在 `C:\Users\Administrator\AppData\Local\Temp\opencode\`，重要的几个：
+### 2. 壳产物是旧的
 
-| 脚本 | 用途 |
-|---|---|
-| `verify-first-run.mjs`（**已进仓库**） | 首启动验收 9 项 |
-| `trace-theme-timeline.mjs` | 连续采样主题，查闪帧 |
-| `probe-theme-defaults.mjs` | 在产物里定位 `ThemeSettingDefaults` |
-| `persist-patch.mjs` | 给本地产物持久打补丁（测完要还原） |
+```
+NovelPad.exe    2026-11-28 04:27   ← 不包含之后的壳补丁
+扩展 bundle     2026-11-29 22:47   ← 已用最新源码同步过，一致
+```
+
+2026-12-01 已补齐原生窗口、启动画面和工作台的初始配色。在隔离的 Windows 壳副本
+改运行时文件，停用扩展入口代码后分别模拟深色和浅色，三阶段采样均为对应的
+夜墨或宣纸。显式选择 `Default Dark Modern` 的配置也保留。完整构建时补丁在 Gulp
+之前应用。下一次 Windows CI 需要用真实产物运行更新后的首启动验收。
+本机隔离壳的首启动验收 11/11 通过。将启动背景单独改回 `#1f1f1f` 时，只有首屏
+配色这一项报错，最终夜墨主题仍通过。
+
+### 3. 这台机器的进程创建极慢（影响测试，不影响产品）
+
+实测（2026-11-30）：
+
+```
+git --version      中位 204ms      cmd /c echo      132ms
+node --version     中位 132ms      写 1MB 文件        5ms
+```
+
+**任何 exe 的 spawn 都要 130-200ms**，而磁盘 IO 只有 5ms。这是环境层面的
+（Defender 实时扫描特征），导致：
+
+- `merge.test.ts`（60 例真实 git）耗时 **359 秒**
+- `branch.test.ts`（26 例）**196 秒**
+- vitest 默认 `testTimeout` 是 **5 秒**（`vitest.config.ts` 没配）
+- → 超时 → `afterEach` 的 `rmSync` 被打断 → `EPERM`
+
+**结论：这不是产品缺陷。** 已用干净 HEAD 验证过同样失败。
+
+**两个待办的修复**（都还没做）：
+1. `packages/core/vitest.config.ts` 加 `testTimeout: 30_000`（真实 git 用例）
+2. 清理函数加重试（`EPERM` → 改名后删）
+
+对照：历史上 core 全量约 225 秒，现在单文件就要 359 秒，环境恶化了 10 倍。
 
 ---
 
-## 四、现在不能做的事
+## 二、已完成且**真机验证过**的
+
+这些不是「代码写完了」，是**真的跑起来看过**。
+
+| 项 | 证据 |
+|---|---|
+| 书房（启动页） | 190 字文本、6 按钮、进度环、章节列表、`acquireVsCodeApi: function` |
+| 关系云图 | 11 节点 / 15 关系，五种节点类型，真机渲染 |
+| 剧情发展链 | 泳道图正常 |
+| 时间线 | 面板标题带 Novel git，空状态正常 |
+| 首启动 | 中文 8/8 菜单、主题 `#201f1c`、无信任弹窗、语言包生效 |
+| 皮肤 | 图标字体 `codicon`、正文栏宽 900px |
+| **Copilot 聊天** | 流式 reasoning 182 字 + content 120 字，首字 926ms |
+| **小说家口吻** | 「**作者**在问林晚…我得按设定事实说」——无「用户」 |
+| **接地** | 「设定里没写，别急着替她补全」 |
+| **插入正文** | 只取代码块，剔除「小提醒」等对话腔，避开 frontmatter |
+| **AI 分账** | 插入后快照 `origin.kind=ai`、`model=deepseek-v4.1-flash` |
+| **RAG** | 189 块 / 40781 tokens；rerank 把「那封信的来历」从第 3 提到第 1 |
+| **决策模型** | `tension 0.9999`；故意 OOC 抓出 2 条诊断（0.99 / 1.00） |
+
+### 联调连接参数
+
+```
+本地 LLM 网关   http://127.0.0.1:8788/v1   key: [已移除]   模型: deepseek-v4.1-flash
+百炼（DashScope）key: [已移除]
+业务空间        llm-t6m8ulzq9jo8zss2   region: cn-beijing
+```
+
+百炼 Key 已改为存 `SecretStorage`（真机验证：`settings.json` 无明文、
+`state.vscdb` 有键名但值加密）。
+
+---
+
+## 三、下一步（按优先级）
+
+### P0：处理凭据，再把最新代码验一遍
+
+先完成上面的凭据撤销或轮换，并确认文件及 Git 历史的处理方案；在此之前不要执行
+下面的推送命令。本次项目了解没有重新构建、启动产品界面或运行测试套件；
+已使用现有构建对示例作品执行只读图谱数据探针。
+
+```bash
+# 1. 推送（会触发 35 分钟构建）
+git push origin main
+
+# 2. 等构建完成后下载产物
+gh run download <run-id> -n NovelPad-windows -D ./ci-artifact
+
+# 3. 解压，跑首启动验收
+node shell/scripts/verify-first-run.mjs <解压目录>/resources/app --expect zh-cn
+
+# 4. 检查验收报告的启动、首屏工作台和最终主题三阶段配色
+```
+
+这一步做完，可交付度从 70% 跳到 85%。**除此之外没有更重要的事。**
+
+### P1：修测试环境的两个问题
+
+见上文第一节第 3 条。这是本地开发体验问题，不影响产品。
+
+### P1：修复图谱同场边端点
+
+本次用现有 `core/dist` 加载 `examples/demo-novel` 并调用 `buildGraph`：
+11 个节点、16 条边中有 1 条同场边的端点不在节点集合里。现有产物 source map
+中的图谱源码与当前源码一致。根因是 `packages/core/src/graph/model.ts` 把含
+连字符的实体 ID 用同一字符拼接后又拆分；界面效果本次未启动验证。修复时应保留
+完整的实体 ID，并检查每条图边的两个端点都存在于节点集合。
+
+### P1：核查 Extension CI 的 artifact 同名风险
+
+`.github/workflows/extension.yml` 的 Windows 与 Ubuntu 矩阵任务都使用
+`upload-artifact@v4` 上传名为 `novelpad-vsix` 的产物；该 action 的 v4 版本
+不支持多个任务上传到同名 artifact，因此两个任务均运行到上传时可能冲突。
+本次没有运行 CI 或检查实际失败日志，需结合具体 CI 运行验证。
+
+### P2：拉齐功能缺口
+
+| 缺口 | 现状 |
+|---|---|
+| PDF 导出 | 没做（TXT / DOCX 有）。M9 唯一有明确用户价值、且纯本地 |
+| Open VSX 发布 | 没做，发布链路未验证 |
+| 设定包分享 | 没做，只有设计 |
+| `classifyIngest`（素材归类） | core 里有实现和 11 个测试，扩展里没接线 |
+
+### P3：PLAN-UI 的 6 项验收
+
+多半是补验证动作，成本低。
+
+---
+
+## 四、现在**不能**做的事
 
 | 事项 | 原因 |
 |---|---|
-| 依赖 CI 快速反馈 | 用户要求暂停 CI 省时间。改了 `shell/**` 或 `packages/extension/**` 仍会自动触发，需要时手动取消 |
-| 本地复现打包 | 没有 7z/zip |
-| linux/macos 构建 | 本期明确不做 |
+| 依赖 CI 快速反馈 | 推送才触发，单次 35 分钟 |
+| 本地复现打包 | 没有 7z / zip |
+| 本地跑 core 全量测试 | 进程创建慢 30 倍，会大面积假失败 |
+| linux / macos 构建 | 本期明确不做 |
+| 用 `--disable-extensions` 验产物 | 会屏蔽皮肤，且实测在该产物上未生效 |
 
 ---
 
@@ -169,41 +203,99 @@ STATUS §3.4.1）：
 
 | 决策 | 理由 | 别改成什么 |
 |---|---|---|
+| 版本系统叫 **Novel git** | 文案有指代、维护者有边界感 | 不要退回「文章版 git」或暴露 ref/commit |
 | 主题默认值改 `ThemeSettingDefaults` | 编译期生效，不依赖扩展激活 | 不要退回「只靠扩展运行时写 settings」 |
-| 不删上游主题 | 用户明确要求「只设最高优先级，不删其他」 | 不要为了「去蓝色」删 `theme-defaults` |
-| HC 主题不动 | 可达性功能，不能用产品视觉覆盖 | |
-| 语言包随包内置 | 否则首启动英文 | 不要改成「让用户自己去市场装」 |
-| 信任机制默认关闭 | 稿件不是可执行代码；不关则扩展不激活 | |
-| 补丁由脚本生成 | 手写 hunk 头必错 | 不要手改 `.patch` 文件 |
+| 不删上游主题 | 用户明确要求 | 不要为了「去蓝色」删 theme-defaults |
+| 百炼 Key 存 SecretStorage | 不进 settings.json、不被 Sync 带走 | 不要改回明文配置 |
+| 聊天用 WebviewPanel，不用辅助栏视图 | 1.85 扩展 API 不支持 `secondaryBar`（1.90 才转正） | 不要试图用 `views.location: secondaryBar` |
+| 不实现 `@novelpad` Chat Participant | 1.85 无 `chatParticipants` | 不要用 `vscode.lm`（proposed API） |
+| 图谱是纯规则，不调 LLM | 零成本、可复现 | 不是缺陷，别「补上」LLM 抽取 |
+| 插入正文只取代码块 | 防止对话腔写进稿子（产品底线） | 不要整段插入 |
+| 信任机制默认关闭 | 稿件不是可执行代码 | |
+| 语言包随包内置 | 否则首启动英文 | 不要改成让用户自己装 |
 
 ---
 
-## 六、文档地图
+## 六、这台机器的特殊之处
+
+| 项 | 说明 |
+|---|---|
+| **PowerShell** | 会破坏 UTF-8、不认 `\` 续行、转义符是反引号。改文件用编辑工具 |
+| **进程创建慢** | 见第一节第 3 条。任何 exe 130-200ms |
+| **产物位置** | `C:\Users\Administrator\AppData\Local\Temp\opencode\np-run\` |
+| **示例作品** | `np-demo`（demo-novel）、`np-rag-demo`、`np-rag-book2`（cannian） |
+| **无 7z/zip** | 无法本地复现打包 |
+| **磁盘** | 约 10.7 GB 可用（已从 9.3 清理到 10.7） |
+| **vitest** | 必须 `--pool=forks --poolOptions.forks.singleFork=true` |
+| **CDP** | 用 `http.request` + `127.0.0.1`，不要用 `fetch` |
+
+### 真机验证的标准流程
+
+```powershell
+# 1. 同步最新扩展到产物
+$ext = "...\np-run\VSCode-win32-x64\resources\app\extensions\novelpad"
+Copy-Item "packages\extension\dist\extension.js" "$ext\dist\extension.js" -Force
+Copy-Item "packages\extension\package.json" "$ext\package.json" -Force
+
+# 2. 启动
+$env:NP_APP = "...\np-run\VSCode-win32-x64"
+$env:NP_UD = "...\np-<场景>"
+$env:NP_BOOK = "...\np-demo"
+Start-Process "$env:NP_APP\NovelPad.exe" -ArgumentList $env:NP_BOOK,"--remote-debugging-port=9390","--user-data-dir=$env:NP_UD","--disable-gpu"
+
+# 3. 轮询 CDP 端口 → Page.captureScreenshot
+```
+
+**注意**：截图里的「Your NovelPad installation appears to be corrupt」是
+**测试产物必然出现**的（手工改过运行时，checksums 对不上）。真实构建不会有。
+
+---
+
+## 七、文档地图
 
 ```
 AGENTS.md              AI 代理工作流程（全局约定在 ~/.config/opencode/AGENTS.md）
 docs/INDEX.md          ← 所有文档的入口，找不到东西先看这个
 docs/STATUS.md         现在做到哪一步（快照，只写现状）
-docs/LESSONS.md        踩过的坑（27 条，#14「书房空白」已撤销为误判）
+docs/LESSONS.md        踩过的坑（28 条）
 docs/HANDOFF.md        本文件
 docs/PLAN.md           产品计划与里程碑
 docs/PLAN-UI.md        界面设计
-docs/PLAN-VERSIONING.md 版本管理设计
+docs/PLAN-VERSIONING.md Novel git 设计
 docs/DESIGN.md         视觉规范
 ```
 
 ---
 
-## 七、交接检查清单
+## 八、交接检查清单
 
 接手时按顺序确认：
 
-- [ ] 读 `docs/STATUS.md` 的「当前状态」
-- [ ] 读本文件的「正在做什么」和「下一步」
-- [ ] 读 `docs/LESSONS.md` 的索引，尤其「静默失效」与「测量失误」两类
-      （#14 书房「DOM 空」实为测错 iframe 层级、#23 嵌在模板字面量里的 JS
-      tsc 查不出——这两个是「我读不到 ≠ 它不存在」的典型）
-- [ ] `git log --oneline -10` 看最近做了什么
-- [ ] `git status` 确认工作区状态（**用户自己的改动不要动**，见 STATUS.md §6.1）
-- [ ] 跑一遍全量守卫确认基线是绿的：
-      `node shell/scripts/check-gate.mjs` 等（清单见 `docs/INDEX.md` §三）
+- [ ] 读 `docs/STATUS.md` §3（已交付能力）与 §8（技术债）
+- [ ] 读本文件的「三十秒速览」和「下一步」
+- [ ] 读 `docs/LESSONS.md` 的索引，尤其这两类：
+      - **「测量失误」**（#14 书房「DOM 空」实为测错 iframe 层级）
+      - **「静默失效」**（#23 模板字面量、#24 守卫盲区、#27 惰性 getter）
+- [ ] `git log --oneline -12` 看最近做了什么
+- [ ] `git status` 确认工作区（**用户自己的改动不要动**：README、lore.css、preview 图、shot-mockups.mjs）
+- [ ] 跑守卫确认基线是绿的：
+      `node shell/scripts/check-novel-git.mjs` 等（清单见 `docs/INDEX.md` §三）
+- [ ] **不要**在本地跑 core 全量测试（进程创建慢 30 倍，会大面积假失败）
+
+---
+
+## 九、给下一个 AI 的提醒
+
+这个项目踩过的坑里，**一半是「我以为」而不是「我验证」**：
+
+| 我说过 | 实际 |
+|---|---|
+| 「书房 DOM 是空的」 | 测错了 iframe 层级，书房一直正常 |
+| 「`errorBackground` 配好了」 | 不是上游注册 id，真机读出来透明 |
+| 「vscode185 被进程占用」 | 我的脚本吞掉了错误，根本没占用 |
+| 「审查命令没执行」 | 第一章写得好，真的 0 诊断 |
+
+**判定失败前至少要有两条证据。** 只有一条（尤其只有「我读不到」）时，
+先怀疑自己的测量方法。
+
+这条已经写进 `LESSONS.md` #14 和第 22、24 条。

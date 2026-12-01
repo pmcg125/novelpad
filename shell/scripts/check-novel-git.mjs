@@ -77,8 +77,11 @@ const pkgPath = path.join(repoRoot, "packages/extension/package.json");
       if (!txt.includes(n)) continue;
       const lines = txt.split(/\r?\n/);
       lines.forEach((l, i) => {
-        // 允许出现在「历史/曾用名」说明里：同一行含「曾」「旧名」「改名」
-        if (l.includes(n) && !/曾|旧名|改名|换过名/.test(l)) {
+        // 允许三类「提到旧名是合法的」上下文：
+        //   - 说明历史：曾 / 旧名 / 改名 / 换过名
+        //   - 禁止性表述：不要退回 / 禁止 / 别用
+        // 守卫要能区分「产品里残留旧名」和「文档里警告别用旧名」。
+        if (l.includes(n) && !/曾|旧名|改名|换过名|不要退回|禁止|别用|别改成/.test(l)) {
           hits.push(`${path.relative(repoRoot, f)}:${i + 1}`);
         }
       });

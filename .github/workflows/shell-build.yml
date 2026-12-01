@@ -263,8 +263,12 @@ jobs:
       #
       # 放在打包**之前**：打包步骤会把产物目录改名成 NovelPad，
       # 那之后 exe 的相对位置就变了。
+      # Gulp 使用上游锁定的 Node 18，CDP 验收使用 Node 22 的 WebSocket。
+      - uses: actions/setup-node@v4
+        if: matrix.name == 'windows' && needs.prepare.outputs.gulp == 'true'
+        with: { node-version: 22 }
       - name: 首启动验收（真机）
-        if: matrix.archive == 'zip'
+        if: matrix.name == 'windows' && needs.prepare.outputs.gulp == 'true'
         shell: bash
         run: node shell/scripts/verify-first-run.mjs "${{ matrix.out }}/resources/app" --expect zh-cn --port 9310
 

@@ -179,9 +179,8 @@ const targets = [
         //   改这两个常量 = 编译期就生效，不依赖扩展激活、不写用户设置、
         //   也不需要 `--disable-workspace-trust` 之类的绕过。
         //
-        // 之前靠扩展写 settings 的做法有个固有缺陷：扩展没激活（受限模式、
-        // 激活失败）时界面退回蓝色 Default Dark Modern。现在从默认值层面
-        // 就是宣纸/夜墨，扩展只负责「跟随系统」这个开关。
+        // 配置默认值决定最终主题，后续几个补丁负责在读取主题文件前取到
+        // 相同的启动配色，以及在平台层默认跟随系统。
         find: "\tCOLOR_THEME_DARK = 'Default Dark Modern',\n\tCOLOR_THEME_LIGHT = 'Default Light Modern',",
         replace: [
           "\t// NovelPad：把平台级默认颜色主题换成自有主题。",
@@ -193,7 +192,178 @@ const targets = [
         ].join("\n"),
         label: "默认颜色主题换成 NovelPad",
       },
+      {
+        find: "import { IconContribution, IconDefinition } from 'vs/platform/theme/common/iconRegistry';",
+        replace: "import { IconContribution, IconDefinition } from 'vs/platform/theme/common/iconRegistry';\nimport { novelpadStartupColors } from 'vs/platform/theme/common/novelpadStartupColors';",
+        label: "引入构建期生成的启动配色",
+      },
+      {
+        find: [
+          "export const COLOR_THEME_DARK_INITIAL_COLORS = {",
+          "\t'activityBar.background': '#181818',",
+          "\t'statusBar.background': '#181818',",
+          "\t'statusBar.noFolderBackground': '#1f1f1f',",
+          "};",
+          "",
+          "export const COLOR_THEME_LIGHT_INITIAL_COLORS = {",
+          "\t'activityBar.background': '#f8f8f8',",
+          "\t'statusBar.background': '#f8f8f8',",
+          "\t'statusBar.noFolderBackground': '#f8f8f8'",
+          "};",
+        ].join("\n"),
+        replace: [
+          "export const COLOR_THEME_DARK_INITIAL_COLORS = novelpadStartupColors.ink;",
+          "export const COLOR_THEME_LIGHT_INITIAL_COLORS = novelpadStartupColors.paper;",
+        ].join("\n"),
+        label: "异步读取主题前使用完整的 NovelPad 配色",
+      },
     ],
+  },
+  {
+    file: "src/vs/workbench/services/themes/common/themeConfiguration.ts",
+    edits: [{
+      find: "\tdefault: false\n};\n\nconst colorCustomizationsSchema",
+      replace: "\tdefault: true\n};\n\nconst colorCustomizationsSchema",
+      label: "平台默认跟随系统深浅色",
+    }],
+  },
+  {
+    file: "src/vs/workbench/services/themes/browser/workbenchThemeService.ts",
+    edits: [
+      {
+        find: "\t\tconst defaultColorMap = colorThemeSetting === ThemeSettingDefaults.COLOR_THEME_LIGHT ? COLOR_THEME_LIGHT_INITIAL_COLORS : colorThemeSetting === ThemeSettingDefaults.COLOR_THEME_DARK ? COLOR_THEME_DARK_INITIAL_COLORS : undefined;",
+        replace: [
+          "\t\tconst schemeChanged = preferredColorScheme !== this.storageService.get(PERSISTED_OS_COLOR_SCHEME, PERSISTED_OS_COLOR_SCHEME_SCOPE);",
+          "\t\tconst startupSetting = schemeChanged && preferredColorScheme === ColorScheme.LIGHT ? configurationService.getValue(ThemeSettings.PREFERRED_LIGHT_THEME)",
+          "\t\t\t: schemeChanged && preferredColorScheme === ColorScheme.DARK ? configurationService.getValue(ThemeSettings.PREFERRED_DARK_THEME) : colorThemeSetting;",
+          "\t\tconst startupScheme = startupSetting === ThemeSettingDefaults.COLOR_THEME_LIGHT ? ColorScheme.LIGHT",
+          "\t\t\t: startupSetting === ThemeSettingDefaults.COLOR_THEME_DARK ? ColorScheme.DARK : undefined;",
+          "\t\tconst defaultColorMap = startupScheme === ColorScheme.LIGHT ? COLOR_THEME_LIGHT_INITIAL_COLORS : startupScheme === ColorScheme.DARK ? COLOR_THEME_DARK_INITIAL_COLORS : undefined;",
+        ].join("\n"),
+        label: "首次启动和系统切色时按实际选中的默认主题取色",
+      },
+      {
+        find: [
+          "\t\tif (preferredColorScheme && themeData?.type !== preferredColorScheme && this.storageService.get(PERSISTED_OS_COLOR_SCHEME, PERSISTED_OS_COLOR_SCHEME_SCOPE) !== preferredColorScheme) {",
+          "\t\t\tthemeData = ColorThemeData.createUnloadedThemeForThemeType(preferredColorScheme, undefined);",
+          "\t\t}",
+        ].join("\n"),
+        replace: [
+          "\t\tif (preferredColorScheme && schemeChanged && themeData?.type !== preferredColorScheme) {",
+          "\t\t\tthemeData = ColorThemeData.createUnloadedThemeForThemeType(preferredColorScheme, startupScheme === preferredColorScheme ? defaultColorMap : undefined);",
+          "\t\t}",
+          "\t\tif (!themeData && startupScheme) {",
+          "\t\t\tthemeData = ColorThemeData.createUnloadedThemeForThemeType(startupScheme, defaultColorMap);",
+          "\t\t}",
+        ].join("\n"),
+        label: "首屏立即应用宣纸或夜墨的配色",
+      },
+      {
+        find: "\t\t\t\tif (preferredColorScheme && this.currentColorTheme.type !== preferredColorScheme) {\n\t\t\t\t\treturn this.applyPreferredColorTheme(preferredColorScheme);\n\t\t\t\t}",
+        replace: [
+          "\t\t\t\tif (preferredColorScheme) {",
+          "\t\t\t\t\t// The placeholder may already have the right light/dark type. Load the actual theme too.",
+          "\t\t\t\t\tconst preferredTheme = await this.applyPreferredColorTheme(preferredColorScheme);",
+          "\t\t\t\t\tif (preferredTheme) {",
+          "\t\t\t\t\t\treturn preferredTheme;",
+          "\t\t\t\t\t}",
+          "\t\t\t\t}",
+        ].join("\n"),
+        label: "临时主题已是正确深浅色时仍加载真实主题",
+      },
+      {
+        find: "\t\tif (this.configurationService.getValue(ThemeSettings.DETECT_COLOR_SCHEME)) {\n\t\t\treturn this.hostColorService.dark ? ColorScheme.DARK : ColorScheme.LIGHT;\n\t\t}",
+        replace: [
+          "\t\tconst detectScheme = this.configurationService.inspect<boolean>(ThemeSettings.DETECT_COLOR_SCHEME);",
+          "\t\tif (detectScheme.value) {",
+          "\t\t\tconst theme = this.settings.colorTheme;",
+          "\t\t\tconst preferredDark = this.configurationService.getValue(ThemeSettings.PREFERRED_DARK_THEME);",
+          "\t\t\tconst preferredLight = this.configurationService.getValue(ThemeSettings.PREFERRED_LIGHT_THEME);",
+          "\t\t\t// An existing explicit theme takes precedence over implicit system tracking.",
+          "\t\t\tif (detectScheme.userValue || detectScheme.workspaceValue || detectScheme.workspaceFolderValue || this.settings.isDefaultColorTheme() || theme === preferredDark || theme === preferredLight) {",
+          "\t\t\t\treturn this.hostColorService.dark ? ColorScheme.DARK : ColorScheme.LIGHT;",
+          "\t\t\t}",
+          "\t\t}",
+        ].join("\n"),
+        label: "保留用户已选主题，显式启用跟随时仍跟随系统",
+      },
+      {
+        find: "\t\tthis.applyTheme(themeData, undefined, true);",
+        replace: [
+          "\t\tthis.applyTheme(themeData, undefined, true);",
+          "\t\tglobalThis.performance.mark('novelpad/initialWorkbenchTheme', { detail: {",
+          "\t\t\tbackground: themeData.getColor('editor.background')?.toString(),",
+          "\t\t\tactivityBar: themeData.getColor('activityBar.background')?.toString(),",
+          "\t\t\tstatusBar: themeData.getColor('statusBar.background')?.toString(),",
+          "\t\t} });",
+        ].join("\n"),
+        label: "记录首屏工作台配色供冷启动验收读取",
+      },
+    ],
+  },
+  {
+    file: "src/vs/platform/theme/electron-main/themeMainService.ts",
+    edits: [
+      {
+        find: "import { IPartsSplash } from 'vs/platform/theme/common/themeService';",
+        replace: "import { IPartsSplash } from 'vs/platform/theme/common/themeService';\nimport { novelpadStartupColors } from 'vs/platform/theme/common/novelpadStartupColors';",
+        label: "主进程引入生成的配色",
+      },
+      {
+        find: "\t\tif (colorScheme.highContrast && this.configurationService.getValue('window.autoDetectHighContrast')) {",
+        replace: "\t\tif (colorScheme.highContrast && this.configurationService.getValue<boolean>('window.autoDetectHighContrast') !== false) {",
+        label: "原生首屏继续优先使用系统高对比度",
+      },
+      {
+        find: "\t\tlet background = this.stateService.getItem<string | null>(THEME_BG_STORAGE_KEY, null);",
+        replace: "\t\tlet background = this.getWindowSplash()?.colorInfo.background ?? this.stateService.getItem<string | null>(THEME_BG_STORAGE_KEY, null);",
+        label: "原生窗口创建时应用启动配色",
+      },
+      {
+        find: "\t\treturn this.stateService.getItem<IPartsSplash>(THEME_WINDOW_SPLASH);",
+        replace: [
+          "\t\tconst saved = this.stateService.getItem<IPartsSplash>(THEME_WINDOW_SPLASH);",
+          "\t\tconst scheme = this.getColorScheme();",
+          "\t\tif (scheme.highContrast && this.configurationService.getValue<boolean>('window.autoDetectHighContrast') !== false) {",
+          "\t\t\treturn saved;",
+          "\t\t}",
+          "\t\tconst theme = this.configurationService.getValue<string>('workbench.colorTheme');",
+          "\t\tconst detect = this.configurationService.getValue<boolean>('window.autoDetectColorScheme');",
+          "\t\tconst paper = '宣纸 · NovelPad Paper';",
+          "\t\tconst ink = '夜墨 · NovelPad Ink';",
+          "\t\tconst followSystem = detect === true || (detect === undefined && (!theme || theme === paper || theme === ink));",
+          "\t\tconst light = followSystem ? !scheme.dark : theme === paper;",
+          "\t\tconst baseTheme = light ? 'vs' : 'vs-dark';",
+          "\t\tif (saved && (!followSystem || saved.baseTheme === baseTheme)) {",
+          "\t\t\treturn saved;",
+          "\t\t}",
+          "\t\tconst colors = light ? novelpadStartupColors.paper : novelpadStartupColors.ink;",
+          "\t\treturn {",
+          "\t\t\tbaseTheme, zoomLevel: saved?.zoomLevel, layoutInfo: undefined,",
+          "\t\t\tcolorInfo: {",
+          "\t\t\t\tbackground: colors['editor.background'],",
+          "\t\t\t\teditorBackground: colors['editor.background'],",
+          "\t\t\t\tforeground: colors.foreground,",
+          "\t\t\t\ttitleBarBackground: colors['titleBar.activeBackground'],",
+          "\t\t\t\tactivityBarBackground: colors['activityBar.background'],",
+          "\t\t\t\tsideBarBackground: colors['sideBar.background'],",
+          "\t\t\t\tstatusBarBackground: colors['statusBar.background'],",
+          "\t\t\t\tstatusBarNoFolderBackground: colors['statusBar.noFolderBackground'],",
+          "\t\t\t\twindowBorder: undefined,",
+          "\t\t\t},",
+          "\t\t};",
+        ].join("\n"),
+        label: "冷启动无缓存时用 NovelPad 启动画面",
+      },
+    ],
+  },
+  {
+    file: "src/vs/code/electron-sandbox/workbench/workbench.js",
+    edits: [{
+      find: "\t\tperformance.mark('code/didShowPartsSplash');",
+      replace: "\t\tperformance.mark('code/didShowPartsSplash', { detail: { background: shellBackground } });",
+      label: "记录桌面启动画面的实际背景色",
+    }],
   },
   {
     file: "src/vs/workbench/contrib/workspace/browser/workspace.contribution.ts",

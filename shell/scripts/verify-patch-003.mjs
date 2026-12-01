@@ -23,6 +23,10 @@ const files = [
   "src/main.js",
   "src/vs/workbench/services/themes/common/workbenchThemeService.ts",
   "src/vs/workbench/contrib/workspace/browser/workspace.contribution.ts",
+  "src/vs/workbench/services/themes/common/themeConfiguration.ts",
+  "src/vs/workbench/services/themes/browser/workbenchThemeService.ts",
+  "src/vs/platform/theme/electron-main/themeMainService.ts",
+  "src/vs/code/electron-sandbox/workbench/workbench.js",
 ];
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "np-apply-"));
@@ -52,6 +56,10 @@ try {
 const main = fs.readFileSync(path.join(root, "src/main.js"), "utf8");
 const ws = fs.readFileSync(path.join(root, files[2]), "utf8");
 const themeSrc = fs.readFileSync(path.join(root, files[1]), "utf8");
+const themeConfig = fs.readFileSync(path.join(root, files[3]), "utf8");
+const themeWorkbench = fs.readFileSync(path.join(root, files[4]), "utf8");
+const themeMain = fs.readFileSync(path.join(root, files[5]), "utf8");
+const splash = fs.readFileSync(path.join(root, files[6]), "utf8");
 
 /* ---------- 语义检查 ---------- */
 const checks = [
@@ -113,6 +121,10 @@ const checks = [
   ["历史常量 COLOR_THEME_DARK_OLD 保留", /COLOR_THEME_DARK_OLD = 'Default Dark\+'/.test(themeSrc)],
   // HC 主题必须原样保留：高对比度是可达性功能，不能拿产品视觉主张覆盖
   ["高对比度主题未被改动", /COLOR_THEME_HC_DARK = 'Default High Contrast',/.test(themeSrc) && /COLOR_THEME_HC_LIGHT = 'Default High Contrast Light',/.test(themeSrc)],
+  ["自动跟随系统深浅色由壳默认启用", /const detectColorSchemeSettingSchema[\s\S]*?\n\s*default: true\s*\n};/.test(themeConfig.split("const colorCustomizationsSchema")[0])],
+  ["工作台初始配色来自构建生成的主题", /COLOR_THEME_DARK_INITIAL_COLORS = novelpadStartupColors\.ink;/.test(themeSrc) && /COLOR_THEME_LIGHT_INITIAL_COLORS = novelpadStartupColors\.paper;/.test(themeSrc)],
+  ["工作台初始配色在扫描扩展前应用", themeWorkbench.includes("createUnloadedThemeForThemeType(startupScheme, defaultColorMap)") && themeWorkbench.indexOf("novelpad/initialWorkbenchTheme") < themeWorkbench.indexOf("extensionService.whenInstalledExtensionsRegistered()") && themeWorkbench.includes("novelpad/initialWorkbenchTheme")],
+  ["原生窗口背景与启动画面共用配色", themeMain.includes("this.getWindowSplash()?.colorInfo.background") && themeMain.includes("light ? novelpadStartupColors.paper : novelpadStartupColors.ink") && splash.includes("detail: { background: shellBackground }")],
 ];
 let bad = 0;
 for (const [name, ok] of checks) {
