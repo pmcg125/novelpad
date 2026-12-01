@@ -283,19 +283,16 @@ jobs:
           # 不管它就打会得到「zip → VSCode-win32-x64/ → NovelPad.exe」：
           #   1) 把微软的名字发给用户，撞商标红线；
           #   2) 用户解压后还得再点一层才看见 exe。
-          # 改名 + 从目录内打包，让解压根就是 exe 所在层。
-          stage="NovelPad"
-          rm -rf "$stage"
-          mv "$out" "$stage"
+          # 直接从产物目录内打包。Windows 可能还没释放验收进程的目录句柄。
 
           if [ "${{ matrix.archive }}" = "zip" ]; then
             if command -v 7z >/dev/null 2>&1; then
-              ( cd "$stage" && 7z a -tzip -mx=1 "../$base.zip" . >/dev/null )
+              ( cd "$out" && 7z a -tzip -mx=1 "../$base.zip" . >/dev/null )
             else
-              ( cd "$stage" && zip -qr "../$base.zip" . )
+              ( cd "$out" && zip -qr "../$base.zip" . )
             fi
           else
-            ( cd "$stage" && tar -czf "../$base.tar.gz" . )
+            ( cd "$out" && tar -czf "../$base.tar.gz" . )
           fi
           ls -lh "$base".*
 
