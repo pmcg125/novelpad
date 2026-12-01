@@ -86,8 +86,10 @@ check(
 // CI 是 Node 20，本机 Node 26 会把这个问题完全盖住。
 const gates = [...text.matchAll(/^\s*if:\s*(.+)$/gm)].map((m) => m[1].trim());
 check(
-  "三条 gulp 闸门都改用 needs.prepare.outputs.gulp",
-  gates.filter((g) => /gulpBuild|outputs\.gulp/.test(g)).length === 3 &&
+  "编译与占位闸门使用 prepare 输出，首启动只验证 Windows 真实产物",
+  gates.filter((g) => g === "needs.prepare.outputs.gulp == 'true'").length === 2 &&
+    gates.includes("needs.prepare.outputs.gulp == 'false'") &&
+    gates.filter((g) => g === "matrix.name == 'windows' && needs.prepare.outputs.gulp == 'true'").length === 2 &&
     gates.every((g) => !/gulpBuild\s*[!=]/.test(g)),
   JSON.stringify(gates.filter((g) => /gulp/i.test(g))),
 );
