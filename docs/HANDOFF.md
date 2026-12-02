@@ -132,6 +132,12 @@ node --version     中位 132ms      写 1MB 文件        5ms
 
 ## 三、下一步（按优先级）
 
+12 月 2 日的试用包已完成扩展打包与写作流程验收。正式底座来自 GitHub Actions run `46626000903`。网络恢复后续传到 `.git/codex-demo-base/`，用 `verify-artifact.mjs --expect-flat` 体检底座，再用 `.git/codex-demo-stage/assemble.py` 嵌入新版扩展和示例作品。完成后对最终 Windows ZIP 再做体检。
+
+扩展 Logo 可用 `node shell/scripts/gen-icons.mjs --extension` 单独再生成，PNG 随下一次 VSIX 打包交付。
+
+本轮优先打磨书房和章节树。模拟宿主覆盖同序号章节和章节删除回退。隔离 Windows 壳以示例作品依次录入第二章、重启进入夜墨、再重启进入宣纸，两次都检查卡片布局并实际点击「继续写作」打开第二章。
+
 ### P0：处理凭据，再把最新代码验一遍
 
 先完成上面的凭据撤销或轮换，并确认文件及 Git 历史的处理方案；在此之前不要执行

@@ -3,6 +3,7 @@
  * 生成 NovelPad 品牌图标（可复现，无外部依赖）。
  *
  *   node shell/scripts/gen-icons.mjs
+ *   node shell/scripts/gen-icons.mjs --extension
  *
  * 为什么自己画：品牌图标是 L1 的一部分，必须随源码可复现地生成，
  * 而不是塞一堆来历不明的二进制。上游的打包脚本从这些固定路径取图标：
@@ -284,12 +285,17 @@ function icns() {
 }
 
 /* ---------- 落盘 ---------- */
-const write = (rel, buf) => {
-  const file = path.join(outRoot, rel);
+const write = (rel, buf, root = outRoot) => {
+  const file = path.join(root, rel);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, buf);
   console.log(`${rel.padEnd(30)} ${(buf.length / 1024).toFixed(1)} KB`);
 };
+
+if (process.argv.includes("--extension")) {
+  write("icon.png", png(128, PAD), path.resolve(here, "../../packages/extension/assets"));
+  process.exit(0);
+}
 
 write("win32/code.ico", ico([16, 24, 32, 48, 64, 128, 256]));
 write("win32/code_70x70.png", png(70, PAD));
