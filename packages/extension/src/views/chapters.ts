@@ -5,6 +5,8 @@ import * as vscode from "vscode";
 import type { Chapter } from "@novelpad/core";
 import type { ProjectStore } from "../store";
 
+const STATUS_LABEL = { draft: "初稿", revision: "修改中", final: "定稿" } as const;
+
 export class ChaptersProvider implements vscode.TreeDataProvider<Node> {
   private readonly _emitter = new vscode.EventEmitter<Node | undefined>();
   readonly onDidChangeTreeData = this._emitter.event;
@@ -60,7 +62,7 @@ export class ChaptersProvider implements vscode.TreeDataProvider<Node> {
       arguments: [ch],
     };
     item.tooltip = this.tooltip(ch);
-    item.description = `${ch.wordCount} 字`;
+    item.description = `${STATUS_LABEL[status]} · ${ch.wordCount.toLocaleString("zh-CN")} 字`;
     item.iconPath = new vscode.ThemeIcon(
       status === "final" ? "pass-filled" : status === "revision" ? "edit" : "circle-large-outline",
     );
@@ -72,7 +74,7 @@ export class ChaptersProvider implements vscode.TreeDataProvider<Node> {
     const fm = ch.frontmatter;
     const md = new vscode.MarkdownString();
     md.appendMarkdown(`**${fm.title}**\n\n`);
-    md.appendMarkdown(`序号 ${fm.order} · 状态 ${fm.status ?? "draft"} · ${ch.wordCount} 字\n\n`);
+    md.appendMarkdown(`序号 ${fm.order} · ${STATUS_LABEL[fm.status ?? "draft"]} · ${ch.wordCount.toLocaleString("zh-CN")} 字\n\n`);
     if (fm.pov) md.appendMarkdown(`视角：${fm.pov}\n\n`);
     if (fm.characters?.length) md.appendMarkdown(`出场：${fm.characters.join("、")}\n\n`);
     if (fm.foreshadows?.length) {

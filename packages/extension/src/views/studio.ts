@@ -29,6 +29,22 @@ const PANEL_TITLE = "书房";
 const RECENT_KEY = "novelpad.recentProjects";
 const RECENT_MAX = 6;
 
+function recentChapterKey(root: string): string {
+  return `novelpad.recentChapter:${root}`;
+}
+
+export function recordStudioChapter(context: vscode.ExtensionContext, store: ProjectStore, editor = vscode.window.activeTextEditor): void {
+  const root = store.root?.fsPath;
+  const uri = editor?.document.uri;
+  if (!root || uri?.scheme !== "file") return;
+  const chapter = store.project?.chapters.find((c) => samePath(c.path, uri.fsPath));
+  if (!chapter) return;
+  const key = recentChapterKey(root);
+  if (context.workspaceState.get(key) !== chapter.relativePath) {
+    void context.workspaceState.update(key, chapter.relativePath);
+  }
+}
+
 let panel: vscode.WebviewPanel | undefined;
 let currentStore: ProjectStore | undefined;
 let currentContext: vscode.ExtensionContext | undefined;
@@ -130,6 +146,7 @@ interface StudioData {
   hasVersion: boolean;
   /** 今日目标，来自设置 */
   dailyTarget: number;
+  resume?: { title: string; path: string; volume?: string; recent: boolean };
 }
 
 async function collect(context: vscode.ExtensionContext, store: ProjectStore): Promise<StudioData> {
@@ -168,6 +185,9 @@ async function collect(context: vscode.ExtensionContext, store: ProjectStore): P
     volume: c.frontmatter.volume,
   }));
   const totalWords = chapters.reduce((s, c) => s + c.words, 0);
+  const lastPath = context.workspaceState.get<string>(recentChapterKey(root));
+  const last = project.chapters.find((c) => c.relativePath === lastPath);
+  const resume = last ?? project.chapters.find((c) => c.frontmatter.status !== "final");
 
   /* ---- 今日字数 / 近七天曲线：都从存档的 delta 算 ---- */
   let today = 0;
@@ -216,6 +236,7 @@ async function collect(context: vscode.ExtensionContext, store: ProjectStore): P
 
   return {
     title: project.config.title,
+    resume: resume && { title: resume.frontmatter.title, path: resume.relativePath, volume: resume.frontmatter.volume, recent: !!last },
     hasProject: true,
     author: project.config.author,
     chapters,
@@ -235,12 +256,13 @@ async function collect(context: vscode.ExtensionContext, store: ProjectStore): P
 }
 
 async function pushAll(context: vscode.ExtensionContext, store: ProjectStore): Promise<void> {
-  if (!panel) return;
+  const target = panel;
+  if (!target) return;
   const data = await collect(context, store);
   // 每打开一次书房就把最近作品记下来。存绝对路径是为了能真的打开它，
   // 所以同时存 exists——盘符变了/文件夹被挪走时要如实标出来，不能点了没反应。
   await writeRecent(context, data.recent);
-  void panel.webview.postMessage({ type: "data", data, dark: isDark() });
+  if (panel === target) void target.webview.postMessage({ type: "data", data, dark: isDark() });
 }
 
 function readRecent(context: vscode.ExtensionContext): StudioData["recent"] {
@@ -300,7 +322,7 @@ async function onMessage(
 
     case "openChapter": {
       const order = Number(msg.order);
-      const ch = store.project?.chapters.find((c) => c.frontmatter.order === order);
+      const ch = store.project?.chapters.find((c) => typeof msg.path === "string" ? c.relativePath === msg.path : c.frontmatter.order === order);
       if (!ch) return;
       await vscode.window.showTextDocument(vscode.Uri.file(ch.path), { preview: false });
       return;
@@ -456,6 +478,8 @@ body.dark .top h1 { font-weight: 650; }
 .row .wc { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
 .row .tag { font-size: 10.5px; padding: 1px 7px; border-radius: 9px; flex: none; }
 .row .tag.draft { color: var(--muted); border: 1px solid var(--border); }
+.resume { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 24px; padding: 16px 20px; margin: 16px 0 24px; border: 1px solid var(--border); border-inline-start: 3px solid var(--accent); border-radius: 8px; }
+.resume strong { display: inline-block; margin-top: 4px; overflow-wrap: anywhere; }
 .row .tag.warn { color: var(--warn); border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); }
 .row .note { font-size: 11.5px; color: var(--muted); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -571,6 +595,12 @@ function render() {
     </div>
     <div class="rule"></div>
 
+    \${d.resume ? \`<div class="resume">
+      <div><div class="greet">\${d.resume.recent ? "上次打开" : "下一章待写"}</div>
+        <strong>\${esc(d.resume.title)}</strong>\${d.resume.volume ? ' <span class="author">· ' + esc(d.resume.volume) + '</span>' : ''}</div>
+      <button class="btn" data-chapter="\${esc(d.resume.path)}">\${d.resume.recent ? "继续写作" : "打开章节"}</button>
+    </div>\` : ''}
+
     <div class="duo">
       <div class="ring">
         \${ring(d.todayWords, d.dailyTarget, d.todayRatio, d.todayDone)}
@@ -667,6 +697,9 @@ function renderWelcome(d) {
 }
 
 function bind() {
+  document.querySelectorAll("[data-chapter]").forEach((el) => {
+    el.onclick = () => vscode.postMessage({ type: "openChapter", path: el.dataset.chapter });
+  });
   document.querySelectorAll("[data-a]").forEach((el) => {
     el.onclick = () => vscode.postMessage({ type: el.dataset.a });
   });

@@ -17,7 +17,7 @@ import { registerCopilot } from "./copilot";
 import { registerRagAndDecision } from "./decision";
 import { openGraph, refreshGraph } from "./views/graph";
 import { openTimeline, openTimelineAIOnly, refreshTimeline } from "./views/timeline";
-import { closeStudioIfIdle, maybeOpenStudio, openStudio, refreshStudio } from "./views/studio";
+import { closeStudioIfIdle, maybeOpenStudio, openStudio, recordStudioChapter, refreshStudio } from "./views/studio";
 import { BranchManager, listMergeableBranches } from "./features/branches";
 import { applyShellTheme } from "./features/shell-theme";
 import { scheduleShellMeasure } from "./features/measure";
@@ -230,7 +230,10 @@ export function activate(context: vscode.ExtensionContext): void {
   );
   // 一旦作者打开正文，书房就该让位——它不是挡在稿子前面的一个标签页
   context.subscriptions.push(
-    vscode.window.onDidChangeActiveTextEditor(() => closeStudioIfIdle()),
+    vscode.window.onDidChangeActiveTextEditor((editor) => {
+      if (editor) recordStudioChapter(context, store, editor);
+      closeStudioIfIdle();
+    }),
   );
 
   // 托管（V5）：作者全程不输入 git 命令
@@ -301,6 +304,7 @@ export function activate(context: vscode.ExtensionContext): void {
   };
 
   store.onDidChange(() => {
+    recordStudioChapter(context, store);
     chapters.refresh();
     entities.refresh();
     updateStatus();
