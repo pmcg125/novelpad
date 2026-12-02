@@ -14,7 +14,7 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
-    paths: ["shell/**", "packages/extension/**", "packages/core/**", ".github/workflows/shell-build.yml"]
+    paths: ["shell/**", "packages/extension/**", "packages/core/**", "packages/theme/**", ".github/workflows/shell-build.yml"]
   workflow_dispatch:
     inputs:
       platform:
@@ -136,7 +136,28 @@ jobs:
           path: upstream
           fetch-depth: 1
 
+      - name: 计算 Windows 壳缓存键
+        id: shell-key
+        if: matrix.name == 'windows' && needs.prepare.outputs.gulp == 'true'
+        shell: bash
+        env:
+          SHELL_INPUTS: ${{ hashFiles('shell/overlay/**', 'shell/patches/**', 'shell/scripts/apply.mjs', 'shell/scripts/gen-icons.mjs', 'packages/extension/themes/*.json', 'packages/theme/scripts/**', '.github/workflows/shell-build.yml') }}
+          GULP_TARGET: ${{ matrix.gulp }}
+          RUNNER_IMAGE: ${{ matrix.os }}
+        run: |
+          upstream_sha=$(git -C upstream rev-parse HEAD)
+          echo "key=np-shell-v1-$RUNNER_IMAGE-$GULP_TARGET-$upstream_sha-$SHELL_INPUTS" >> "$GITHUB_OUTPUT"
+
+      - name: 恢复 Windows 壳缓存
+        id: shell-cache
+        if: matrix.name == 'windows' && needs.prepare.outputs.gulp == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ matrix.out }}
+          key: ${{ steps.shell-key.outputs.key }}
+
       - name: 应用 overlay 与 patches
+        if: needs.prepare.outputs.gulp == 'true' && steps.shell-cache.outputs.cache-hit != 'true'
         run: node shell/scripts/apply.mjs upstream
 
       - name: 上游要求的 Node 版本
@@ -146,6 +167,7 @@ jobs:
 
       - name: 检测上游包管理器
         id: pm
+        if: needs.prepare.outputs.gulp == 'true' && steps.shell-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           if [ -f upstream/pnpm-lock.yaml ]; then
@@ -177,10 +199,11 @@ jobs:
 
       # 上游 1.85 的 node-gyp 9.3.1 需要 Python <= 3.11（3.12 起没有 distutils）
       - uses: actions/setup-python@v5
+        if: needs.prepare.outputs.gulp == 'true' && steps.shell-cache.outputs.cache-hit != 'true'
         with: { python-version: "3.11" }
 
       - name: 安装依赖
-        if: needs.prepare.outputs.gulp == 'true'
+        if: needs.prepare.outputs.gulp == 'true' && steps.shell-cache.outputs.cache-hit != 'true'
         working-directory: upstream
         shell: bash
         env:
@@ -191,10 +214,18 @@ jobs:
           ${{ steps.pm.outputs.install }}
 
       - name: 构建（gulp ${{ matrix.gulp }}）
-        if: needs.prepare.outputs.gulp == 'true'
+        if: needs.prepare.outputs.gulp == 'true' && steps.shell-cache.outputs.cache-hit != 'true'
         working-directory: upstream
         shell: bash
         run: npx gulp ${{ matrix.gulp }}
+
+      # 缓存只保存原生壳。当前提交的扩展和语言包总会在后面重新嵌入并验收。
+      - name: 保存 Windows 壳缓存
+        if: matrix.name == 'windows' && needs.prepare.outputs.gulp == 'true' && steps.shell-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ matrix.out }}
+          key: ${{ steps.shell-key.outputs.key }}
 
       # 跳过真实编译时（只在手动勾掉 gulpBuild 时），造一个最小目录，
       # 用来单独验证 embed + 打包链路。条件必须是「等于 false」而不是

@@ -132,6 +132,8 @@ node --version     中位 132ms      写 1MB 文件        5ms
 
 ## 三、下一步（按优先级）
 
+Windows 壳缓存以已检出的上游提交、目标平台、壳补丁、品牌资源、首屏主题输入和构建流程作为键。第一次完整构建填充缓存，下一次相同输入跳过上游安装和 Gulp。首启动验收与 ZIP 体检仍在打包链路中。首次 CI 命中待验证。
+
 12 月 2 日的试用包已完成扩展打包与写作流程验收。正式底座来自 GitHub Actions run `46626000903`。网络恢复后续传到 `.git/codex-demo-base/`，用 `verify-artifact.mjs --expect-flat` 体检底座，再用 `.git/codex-demo-stage/assemble.py` 嵌入新版扩展和示例作品。完成后对最终 Windows ZIP 再做体检。
 
 扩展 Logo 可用 `node shell/scripts/gen-icons.mjs --extension` 单独再生成，PNG 随下一次 VSIX 打包交付。

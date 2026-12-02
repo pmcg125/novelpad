@@ -85,13 +85,33 @@ check(
 // 注意别写 matchAll(...).map(...)：迭代器 helper 要 Node 22+，
 // CI 是 Node 20，本机 Node 26 会把这个问题完全盖住。
 const gates = [...text.matchAll(/^\s*if:\s*(.+)$/gm)].map((m) => m[1].trim());
+const fullBuild = "needs.prepare.outputs.gulp == 'true'";
+const cacheMiss = "steps.shell-cache.outputs.cache-hit != 'true'";
+const windowsBuild = `matrix.name == 'windows' && ${fullBuild}`;
+const stepCondition = (marker) => {
+  const step = text.split(/^      - /m).find((block) => block.includes(marker));
+  return step?.match(/^\s*if:\s*(.+)$/m)?.[1].trim();
+};
 check(
-  "编译与占位闸门使用 prepare 输出，首启动只验证 Windows 真实产物",
-  gates.filter((g) => g === "needs.prepare.outputs.gulp == 'true'").length === 2 &&
-    gates.includes("needs.prepare.outputs.gulp == 'false'") &&
-    gates.filter((g) => g === "matrix.name == 'windows' && needs.prepare.outputs.gulp == 'true'").length === 2 &&
+  "真实编译仅在未命中缓存时执行，首启动验证覆盖缓存命中",
+  ["name: 安装依赖", "run: npx gulp", "name: 应用 overlay 与 patches", "id: pm", "uses: actions/setup-python@"]
+    .every((marker) => stepCondition(marker) === `${fullBuild} && ${cacheMiss}`) &&
+    stepCondition("uses: actions/cache/restore@") === windowsBuild &&
+    stepCondition("uses: actions/cache/save@") === `${windowsBuild} && ${cacheMiss}` &&
+    stepCondition("name: 造占位产物") === "needs.prepare.outputs.gulp == 'false'" &&
+    stepCondition("name: 首启动验收（真机）") === windowsBuild &&
     gates.every((g) => !/gulpBuild\s*[!=]/.test(g)),
   JSON.stringify(gates.filter((g) => /gulp/i.test(g))),
+);
+
+const restoreAt = text.indexOf("uses: actions/cache/restore@");
+const compileAt = text.indexOf("run: npx gulp");
+const saveAt = text.indexOf("uses: actions/cache/save@");
+const embedAt = text.indexOf("run: node shell/scripts/embed-extension.mjs");
+check(
+  "缓存先于编译恢复，且只保存嵌入扩展前的桌面壳",
+  restoreAt >= 0 && restoreAt < compileAt && compileAt < saveAt && saveAt < embedAt &&
+    !/^\s*restore-keys:/m.test(text.slice(restoreAt, compileAt)),
 );
 
 /* ---------- 3. 用真实 bash 跑七种组合 ---------- */
