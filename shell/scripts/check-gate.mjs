@@ -97,6 +97,8 @@ check(
   ["name: 安装依赖", "run: npx gulp", "name: 应用 overlay 与 patches", "id: pm", "uses: actions/setup-python@"]
     .every((marker) => stepCondition(marker) === `${fullBuild} && ${cacheMiss}`) &&
     stepCondition("uses: actions/cache/restore@") === windowsBuild &&
+    stepCondition("name: 使用已验收的 Windows 壳") === `${windowsBuild} && steps.shell-cache.outputs.cache-hit == 'true'` &&
+    stepCondition("name: 暂存原生 Windows 壳") === `${windowsBuild} && ${cacheMiss}` &&
     stepCondition("uses: actions/cache/save@") === `${windowsBuild} && ${cacheMiss}` &&
     stepCondition("name: 造占位产物") === "needs.prepare.outputs.gulp == 'false'" &&
     stepCondition("name: 首启动验收（真机）") === windowsBuild &&
@@ -108,9 +110,11 @@ const restoreAt = text.indexOf("uses: actions/cache/restore@");
 const compileAt = text.indexOf("run: npx gulp");
 const saveAt = text.indexOf("uses: actions/cache/save@");
 const embedAt = text.indexOf("run: node shell/scripts/embed-extension.mjs");
+const stageAt = text.indexOf("name: 暂存原生 Windows 壳");
+const verifyAt = text.indexOf("run: node shell/scripts/verify-artifact.mjs");
 check(
-  "缓存先于编译恢复，且只保存嵌入扩展前的桌面壳",
-  restoreAt >= 0 && restoreAt < compileAt && compileAt < saveAt && saveAt < embedAt &&
+  "缓存先于编译恢复，原生壳副本通过产物体检后才保存",
+  restoreAt >= 0 && restoreAt < compileAt && compileAt < stageAt && stageAt < embedAt && embedAt < verifyAt && verifyAt < saveAt &&
     !/^\s*restore-keys:/m.test(text.slice(restoreAt, compileAt)),
 );
 

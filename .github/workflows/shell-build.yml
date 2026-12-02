@@ -153,8 +153,12 @@ jobs:
         if: matrix.name == 'windows' && needs.prepare.outputs.gulp == 'true'
         uses: actions/cache/restore@v4
         with:
-          path: ${{ matrix.out }}
+          path: .shell-cache/${{ matrix.out }}
           key: ${{ steps.shell-key.outputs.key }}
+
+      - name: 使用已验收的 Windows 壳
+        if: matrix.name == 'windows' && needs.prepare.outputs.gulp == 'true' && steps.shell-cache.outputs.cache-hit == 'true'
+        run: node -e "require('node:fs').cpSync(process.argv[1], process.argv[2], { recursive:true })" ".shell-cache/${{ matrix.out }}" "${{ matrix.out }}"
 
       - name: 应用 overlay 与 patches
         if: needs.prepare.outputs.gulp == 'true' && steps.shell-cache.outputs.cache-hit != 'true'
@@ -217,15 +221,14 @@ jobs:
         if: needs.prepare.outputs.gulp == 'true' && steps.shell-cache.outputs.cache-hit != 'true'
         working-directory: upstream
         shell: bash
+        env:
+          BUILD_SOURCEVERSION: ""
         run: npx gulp ${{ matrix.gulp }}
 
-      # 缓存只保存原生壳。当前提交的扩展和语言包总会在后面重新嵌入并验收。
-      - name: 保存 Windows 壳缓存
+      # 保留未嵌入扩展的副本，通过首启动及 ZIP 体检后再发布缓存。
+      - name: 暂存原生 Windows 壳
         if: matrix.name == 'windows' && needs.prepare.outputs.gulp == 'true' && steps.shell-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ matrix.out }}
-          key: ${{ steps.shell-key.outputs.key }}
+        run: node -e "require('node:fs').cpSync(process.argv[1], process.argv[2], { recursive:true })" "${{ matrix.out }}" ".shell-cache/${{ matrix.out }}"
 
       # 跳过真实编译时（只在手动勾掉 gulpBuild 时），造一个最小目录，
       # 用来单独验证 embed + 打包链路。条件必须是「等于 false」而不是
@@ -338,6 +341,14 @@ jobs:
           name: NovelPad-${{ matrix.name }}
           path: NovelPad-*
           retention-days: 30
+
+      - name: 保存已验收的 Windows 壳缓存
+        if: matrix.name == 'windows' && needs.prepare.outputs.gulp == 'true' && steps.shell-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: .shell-cache/${{ matrix.out }}
+          key: ${{ steps.shell-key.outputs.key }}
 
   patch-check:
     # 补丁可重放性检查：不编译，只 apply
