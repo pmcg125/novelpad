@@ -202,19 +202,21 @@ export interface QuestionContext {
   facts: string[];
 }
 
-export function buildQuestionMessages(q: string, ctx: QuestionContext): ChatMessage[] {
+export function buildQuestionMessages(q: string, ctx: QuestionContext, history: readonly ChatMessage[] = []): ChatMessage[] {
   return [
     {
       role: "system",
       content: [
         `你是小说《${ctx.title}》的设定助手。只根据下面提供的「设定事实」回答，不要编造。`,
         `如果事实不足以回答，明确说「设定里没有提到」。`,
+        history.length ? "前面的对话只用于理解追问，本轮给出的设定事实才是回答依据。" : "",
         ctx.chapterOrder ? `作者正在写第 ${ctx.chapterOrder} 章。` : "",
         ctx.facts.length ? `【设定事实】\n${ctx.facts.map((f) => `- ${f}`).join("\n")}` : "【设定事实】（无）",
       ]
         .filter(Boolean)
         .join("\n\n"),
     },
+    ...history,
     { role: "user", content: q },
   ];
 }
@@ -246,9 +248,18 @@ export async function editText(provider: LLMProvider, action: CopilotAction, sel
   return { result: parseEditResult(r.text), reasoning: r.reasoning, elapsedMs: Date.now() - t0 };
 }
 
-export async function askQuestion(provider: LLMProvider, q: string, ctx: QuestionContext): Promise<CopilotOutput<string>> {
+interface AskQuestionOptions extends Pick<CompleteRequest, "signal" | "timeoutMs"> {
+  history?: readonly ChatMessage[];
+}
+
+export async function askQuestion(
+  provider: LLMProvider,
+  q: string,
+  ctx: QuestionContext,
+  { history, ...options }: AskQuestionOptions = {},
+): Promise<CopilotOutput<string>> {
   const t0 = Date.now();
-  const r = await provider.complete({ messages: buildQuestionMessages(q, ctx), maxTokens: 2000, temperature: 0.3 });
+  const r = await provider.complete({ messages: buildQuestionMessages(q, ctx, history), maxTokens: 2000, temperature: 0.3, ...options });
   return { result: r.text.trim(), reasoning: r.reasoning, elapsedMs: Date.now() - t0 };
 }
 

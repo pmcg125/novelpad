@@ -103,7 +103,15 @@ export class OpenAICompatibleProvider implements LLMProvider {
   async complete(req: CompleteRequest): Promise<CompleteResult> {
     // 统一走流式：推理模型的 reasoning_content 只在流式 delta 里出现
     const { url, init } = this.build(req, true);
-    const res = await this.fetchWithTimeout(url, init, req.timeoutMs);
+    const request = this.withTimeout(init, req.timeoutMs);
+    try {
+      return await this.readCompletion(await this.fetchImpl(url, request.init));
+    } finally {
+      request.dispose();
+    }
+  }
+
+  private async readCompletion(res: Response): Promise<CompleteResult> {
     if (!res.ok || !res.body) throw new LLMError(`LLM 请求失败 ${res.status}`, res.status, await res.text());
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
@@ -154,32 +162,37 @@ export class OpenAICompatibleProvider implements LLMProvider {
   /** 流式事件 */
   async *streamEvents(req: CompleteRequest): AsyncGenerator<LLMStreamEvent> {
     const { url, init } = this.build(req, true);
-    const res = await this.fetchWithTimeout(url, init, req.timeoutMs);
-    if (!res.ok || !res.body) throw new LLMError(`LLM 流式请求失败 ${res.status}`, res.status, await res.text());
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buf = "";
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buf += decoder.decode(value, { stream: true });
-      const lines = buf.split("\n");
-      buf = lines.pop() ?? "";
-      for (const line of lines) {
-        const s = line.trim();
-        if (!s.startsWith("data:")) continue;
-        const data = s.slice(5).trim();
-        if (data === "[DONE]") return;
-        try {
-          const j = JSON.parse(data) as { choices?: { delta?: { content?: string | null; reasoning_content?: string | null }; finish_reason?: string | null }[] };
-          const c = j.choices?.[0];
-          if (c?.delta?.reasoning_content) yield { type: "reasoning", text: c.delta.reasoning_content };
-          if (c?.delta?.content) yield { type: "content", text: c.delta.content };
-          if (c?.finish_reason) yield { type: "done", text: c.finish_reason };
-        } catch {
-          // 忽略无法解析的行
+    const request = this.withTimeout(init, req.timeoutMs);
+    try {
+      const res = await this.fetchImpl(url, request.init);
+      if (!res.ok || !res.body) throw new LLMError(`LLM 流式请求失败 ${res.status}`, res.status, await res.text());
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split("\n");
+        buf = lines.pop() ?? "";
+        for (const line of lines) {
+          const s = line.trim();
+          if (!s.startsWith("data:")) continue;
+          const data = s.slice(5).trim();
+          if (data === "[DONE]") return;
+          try {
+            const j = JSON.parse(data) as { choices?: { delta?: { content?: string | null; reasoning_content?: string | null }; finish_reason?: string | null }[] };
+            const c = j.choices?.[0];
+            if (c?.delta?.reasoning_content) yield { type: "reasoning", text: c.delta.reasoning_content };
+            if (c?.delta?.content) yield { type: "content", text: c.delta.content };
+            if (c?.finish_reason) yield { type: "done", text: c.finish_reason };
+          } catch {
+            // 忽略无法解析的行
+          }
         }
       }
+    } finally {
+      request.dispose();
     }
   }
 
@@ -190,17 +203,22 @@ export class OpenAICompatibleProvider implements LLMProvider {
     }
   }
 
-  private async fetchWithTimeout(url: string, init: RequestInit, timeoutMs = 60_000): Promise<Response> {
+  private withTimeout(init: RequestInit, timeoutMs = 60_000): { init: RequestInit; dispose(): void } {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-    const onAbort = () => ctrl.abort();
-    init.signal?.addEventListener("abort", onAbort);
-    try {
-      return await this.fetchImpl(url, { ...init, signal: ctrl.signal });
-    } finally {
-      clearTimeout(timer);
-      init.signal?.removeEventListener("abort", onAbort);
-    }
+    const signal = init.signal;
+    const timer = setTimeout(() => ctrl.abort(new DOMException("LLM 请求超时", "TimeoutError")), timeoutMs);
+    const onAbort = () => ctrl.abort(signal?.reason);
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener("abort", onAbort, { once: true });
+
+    return {
+      init: { ...init, signal: ctrl.signal },
+      dispose() {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        ctrl.abort();
+      },
+    };
   }
 }
 
