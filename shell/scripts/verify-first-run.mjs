@@ -168,6 +168,8 @@ function activationRecorded() {
  * ============================================================ */
 let info = null;
 let shot = null;
+const studioIsHome = (state) => state?.activeTab === "书房" && state?.firstSidebarView === "书房";
+const studioFillsEditor = (state) => state?.studioFillsEditor === true && state?.editorTitleHeight === 0;
 if (page) {
   const ws = new WebSocket(page.webSocketDebuggerUrl);
   try {
@@ -205,17 +207,37 @@ if (page) {
     // 读 :root 会拿到空字符串，看起来像「主题没生效」。
     const probe = [
       "(() => {",
+      "  if (!document.documentElement || !document.body) return null;",
       "  const wb = document.querySelector('.monaco-workbench');",
       "  const cs = wb ? getComputedStyle(wb) : null;",
-      "  const text = document.body?.innerText || '';",
+      "  const editorPart = document.querySelector('.part.editor');",
+      "  const activeGroup = editorPart?.querySelector('.editor-group-container.active');",
+      "  const editorTitle = activeGroup?.querySelector(':scope > .title');",
+      "  const editorContent = activeGroup?.querySelector(':scope > .editor-container');",
+      "  const text = document.body.innerText || '';",
+      "  const menuButtons = [...document.querySelectorAll('.menubar-menu-button')];",
+      "  const menus = menuButtons.filter(e => {",
+      "    const { top, bottom, width, height } = e.getBoundingClientRect();",
+      "    return width > 0 && height > 0 && top >= 0 && bottom <= innerHeight",
+      "      && e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });",
+      "  }).map(e => e.textContent.trim()).filter(Boolean);",
       "  return {",
       "    lang: document.documentElement.lang,",
-      "    menus: [...document.querySelectorAll('.menubar-menu-button')].map(e => e.textContent.trim()).filter(Boolean),",
+      "    menus,",
+      "    menuLabels: menuButtons.map(e => e.getAttribute('aria-label') || e.textContent.trim()).filter(Boolean),",
+      "    hasDeveloperView: [...document.querySelectorAll('.activitybar .action-label')].some(e => /^(运行和调试|运行与调试|测试|远程资源管理器|Run and Debug|Testing|Remote Explorer)(?:\\s|$)/i.test(e.getAttribute('aria-label') || '')),",
+      "    firstSidebarView: document.querySelector('.part.sidebar .pane-header')?.textContent.trim(),",
+      "    activeTab: editorTitle?.querySelector(':is(.tab.active, .single-tab.title-label) .label-name')?.textContent.trim(),",
       "    workbenchClass: wb ? wb.className : null,",
       "    editorBg: cs ? cs.getPropertyValue('--vscode-editor-background').trim() : null,",
       "    splashBg: performance.getEntriesByName('code/didShowPartsSplash')[0]?.detail?.background,",
       "    initialTheme: performance.getEntriesByName('novelpad/initialWorkbenchTheme')[0]?.detail,",
       "    margins: document.querySelectorAll('.centered-layout-margin').length,",
+      "    editorTitleHeight: editorTitle?.getBoundingClientRect().height,",
+      "    studioFillsEditor: !!editorContent && !!activeGroup && !!editorPart",
+      "      && editorPart.clientWidth > 0 && editorPart.clientHeight > 0",
+      "      && Math.abs(activeGroup.clientWidth - editorPart.clientWidth) <= 1",
+      "      && Math.abs(editorContent.clientHeight - editorPart.clientHeight) <= 1,",
       "    hasTrustText: /trust the authors|信任这些文件的作者/i.test(text),",
       "    hasRestricted: /Restricted Mode|受限模式/i.test(text),",
       "    title: document.title,",
@@ -226,8 +248,14 @@ if (page) {
     const readyBy = Date.now() + 60000;
     do {
       const r = await send("Runtime.evaluate", { expression: probe, returnByValue: true });
+      const exception = r.result?.exceptionDetails;
+      if (exception) throw new Error(exception.exception?.description ?? exception.text);
       info = r.result?.result?.value ?? null;
-      if (/novelpad-novelpad-themes/i.test(info?.workbenchClass ?? "") && info?.margins === 2 && activationRecorded()) break;
+      if (
+        /novelpad-novelpad-themes/i.test(info?.workbenchClass ?? "") &&
+        (!expectLocale || (studioIsHome(info) && studioFillsEditor(info) && info.menus.length >= 2)) &&
+        activationRecorded()
+      ) break;
       await sleep(350);
     } while (Date.now() < readyBy && app.exitCode === null);
 
@@ -256,7 +284,9 @@ if (shot) {
 /* ============================================================
  * 判定
  * ============================================================ */
-const zh = (info?.menus ?? []).filter((m) => /[\u4e00-\u9fa5]/.test(m));
+const zh = (info?.menuLabels ?? []).filter((m) => /[\u4e00-\u9fa5]/.test(m));
+const visibleMenus = info?.menus?.length ?? 0;
+const menuLabels = info?.menuLabels ?? [];
 const checks = [["窗口启动（主进程没崩）", !!page], ["扩展已激活", activated]];
 const themeDirectory = path.join(appDir, "extensions", "novelpad", "themes");
 const themeColors = ["paper", "ink"].flatMap((theme) => {
@@ -278,14 +308,18 @@ checks.push([
 ]);
 
 if (expectLocale) {
+  const editorLocale = expectLocale.toLowerCase() === "zh-cn" ? "zh-hans" : expectLocale.toLowerCase();
   checks.push(
+    ["顶部菜单在首启动时可见", visibleMenus >= 2, `${visibleMenus} 项`],
+    ["稿件菜单已加载", menuLabels.some((label) => label.startsWith("稿件"))],
+    ["开发入口已移除", info?.hasDeveloperView === false && !menuLabels.some((label) => /^(运行|终端|Run|Terminal)(?:\s|[（(]|$)/i.test(label))],
     ["argv.json 生成且 locale=zh-cn", argvOk],
     ["languagepacks.json 生成", lpExists],
     ["clp 缓存生成（真读了翻译）", clpExists],
     [
       `界面语言 = ${expectLocale}`,
-      (info?.lang ?? "en") !== "en" && zh.length >= 5,
-      `lang=${info?.lang}  中文菜单 ${zh.length}/${(info?.menus ?? []).length}`,
+      info?.lang?.toLowerCase() === editorLocale && zh.length >= 5,
+      `lang=${info?.lang}  中文菜单 ${zh.length}/${(info?.menuLabels ?? []).length}`,
     ],
   );
 }
@@ -294,8 +328,13 @@ checks.push(
   ["无信任对话框", info?.hasTrustText === false],
   ["无受限模式横幅", info?.hasRestricted === false],
   ["主题生效（非默认深色）", /novelpad-novelpad-themes/i.test(info?.workbenchClass ?? ""), info?.editorBg ?? ""],
-  ["正文栏宽生效（2 个 margin）", (info?.margins ?? 0) === 2, `${info?.margins ?? 0} 个`],
 );
+if (expectLocale) {
+  checks.push(
+    ["书房是默认首页和侧栏第一项", studioIsHome(info)],
+    ["书房占满编辑区且无标题栏", studioFillsEditor(info)],
+  );
+}
 
 console.log("\n=== 判定 ===");
 let bad = 0;

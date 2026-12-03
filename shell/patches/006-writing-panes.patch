@@ -1,0 +1,77 @@
+diff --git a/src/vs/workbench/browser/parts/paneCompositeBar.ts b/src/vs/workbench/browser/parts/paneCompositeBar.ts
+index dacce52..ec8c094 100644
+--- a/src/vs/workbench/browser/parts/paneCompositeBar.ts
++++ b/src/vs/workbench/browser/parts/paneCompositeBar.ts
+@@ -4,4 +4,5 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
++import { isCodeViewContainer } from 'vs/platform/novelpad/common/writingInterface';
+ import { localize } from 'vs/nls';
+ import { ActionsOrientation } from 'vs/base/browser/ui/actionbar/actionbar';
+@@ -387,4 +388,7 @@ export class PaneCompositeBar extends Disposable {
+ 		const viewContainer = isString(viewContainerOrId) ? this.getViewContainer(viewContainerOrId) : viewContainerOrId;
+ 		const viewContainerId = isString(viewContainerOrId) ? viewContainerOrId : viewContainerOrId.id;
++		if (isCodeViewContainer(viewContainerId)) {
++			return true;
++		}
+ 
+ 		if (viewContainer) {
+diff --git a/src/vs/workbench/browser/parts/views/viewsService.ts b/src/vs/workbench/browser/parts/views/viewsService.ts
+index 0d73544..8708d43 100644
+--- a/src/vs/workbench/browser/parts/views/viewsService.ts
++++ b/src/vs/workbench/browser/parts/views/viewsService.ts
+@@ -4,4 +4,5 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
++import { isUnavailableCodeView } from 'vs/platform/novelpad/common/writingInterface';
+ import { Disposable, IDisposable, toDisposable, DisposableStore } from 'vs/base/common/lifecycle';
+ import { IViewDescriptorService, ViewContainer, IViewDescriptor, IView, ViewContainerLocation, IViewsService, IViewPaneContainer } from 'vs/workbench/common/views';
+@@ -122,4 +123,7 @@ export class ViewsService extends Disposable implements IViewsService {
+ 
+ 	private onDidRegisterViewContainer(viewContainer: ViewContainer, viewContainerLocation: ViewContainerLocation): void {
++		if (isUnavailableCodeView(viewContainer.id)) {
++			return;
++		}
+ 		this.registerPaneComposite(viewContainer, viewContainerLocation);
+ 		const viewContainerModel = this.viewDescriptorService.getViewContainerModel(viewContainer);
+@@ -135,4 +139,7 @@ export class ViewsService extends Disposable implements IViewsService {
+ 
+ 	private onDidChangeContainerLocation(viewContainer: ViewContainer, from: ViewContainerLocation, to: ViewContainerLocation): void {
++		if (isUnavailableCodeView(viewContainer.id)) {
++			return;
++		}
+ 		this.deregisterPaneComposite(viewContainer, from);
+ 		this.registerPaneComposite(viewContainer, to);
+diff --git a/src/vs/workbench/common/views.ts b/src/vs/workbench/common/views.ts
+index 9c88682..ce747eb 100644
+--- a/src/vs/workbench/common/views.ts
++++ b/src/vs/workbench/common/views.ts
+@@ -4,4 +4,5 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
++import { isUnavailableCodeView } from 'vs/platform/novelpad/common/writingInterface';
+ import { Command } from 'vs/editor/common/languages';
+ import { UriComponents, URI } from 'vs/base/common/uri';
+@@ -431,6 +432,7 @@ class ViewsRegistry extends Disposable implements IViewsRegistry {
+ 
+ 	registerViews2(views: { views: IViewDescriptor[]; viewContainer: ViewContainer }[]): void {
+-		views.forEach(({ views, viewContainer }) => this.addViews(views, viewContainer));
+-		this._onViewsRegistered.fire(views);
++		const writingViews = views.filter(({ viewContainer }) => !isUnavailableCodeView(viewContainer.id));
++		writingViews.forEach(({ views, viewContainer }) => this.addViews(views, viewContainer));
++		this._onViewsRegistered.fire(writingViews);
+ 	}
+ 
+diff --git a/src/vs/workbench/contrib/remote/browser/remoteIndicator.ts b/src/vs/workbench/contrib/remote/browser/remoteIndicator.ts
+index 582978e..e8388d8 100644
+--- a/src/vs/workbench/contrib/remote/browser/remoteIndicator.ts
++++ b/src/vs/workbench/contrib/remote/browser/remoteIndicator.ts
+@@ -533,6 +533,6 @@ export class RemoteStatusIndicator extends Disposable implements IWorkbenchContr
+ 		}
+ 
+-		this.renderRemoteStatusIndicator(`$(remote)`, nls.localize('noHost.tooltip', "Open a Remote Window"));
+-		return;
++		this.remoteStatusEntry?.dispose();
++		this.remoteStatusEntry = undefined;
+ 	}
+ 

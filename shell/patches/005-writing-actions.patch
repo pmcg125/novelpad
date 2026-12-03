@@ -1,0 +1,74 @@
+diff --git a/src/vs/platform/actions/common/actions.ts b/src/vs/platform/actions/common/actions.ts
+index 37d341a..6902d66 100644
+--- a/src/vs/platform/actions/common/actions.ts
++++ b/src/vs/platform/actions/common/actions.ts
+@@ -4,4 +4,5 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
++import { isCodeCommand } from 'vs/platform/novelpad/common/writingInterface';
+ import { IAction, SubmenuAction } from 'vs/base/common/actions';
+ import { ThemeIcon } from 'vs/base/common/themables';
+@@ -387,5 +388,7 @@ export const MenuRegistry: IMenuRegistry = new class implements IMenuRegistry {
+ 			this._appendImplicitItems(result);
+ 		}
+-		return result;
++		return result.filter(item => isIMenuItem(item)
++			? !isCodeCommand(item.command.id)
++			: item.submenu !== MenuId.MenubarDebugMenu && item.submenu !== MenuId.MenubarTerminalMenu && item.submenu !== MenuId.EditorTitleRun);
+ 	}
+ 
+diff --git a/src/vs/platform/keybinding/common/keybindingsRegistry.ts b/src/vs/platform/keybinding/common/keybindingsRegistry.ts
+index 4ab820a..4fa9e53 100644
+--- a/src/vs/platform/keybinding/common/keybindingsRegistry.ts
++++ b/src/vs/platform/keybinding/common/keybindingsRegistry.ts
+@@ -4,4 +4,5 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
++import { isCodeCommand } from 'vs/platform/novelpad/common/writingInterface';
+ import { decodeKeybinding, Keybinding } from 'vs/base/common/keybindings';
+ import { OperatingSystem, OS } from 'vs/base/common/platform';
+@@ -186,5 +187,5 @@ class KeybindingsRegistryImpl implements IKeybindingsRegistry {
+ 	public getDefaultKeybindings(): IKeybindingItem[] {
+ 		if (!this._cachedMergedKeybindings) {
+-			this._cachedMergedKeybindings = Array.from(this._coreKeybindings).concat(this._extensionKeybindings);
++			this._cachedMergedKeybindings = Array.from(this._coreKeybindings).concat(this._extensionKeybindings).filter(item => !isCodeCommand(item.command));
+ 			this._cachedMergedKeybindings.sort(sorter);
+ 		}
+diff --git a/src/vs/platform/quickinput/common/quickAccess.ts b/src/vs/platform/quickinput/common/quickAccess.ts
+index 47dc660..c198ef0 100644
+--- a/src/vs/platform/quickinput/common/quickAccess.ts
++++ b/src/vs/platform/quickinput/common/quickAccess.ts
+@@ -6,5 +6,5 @@
+ import { coalesce } from 'vs/base/common/arrays';
+ import { CancellationToken } from 'vs/base/common/cancellation';
+-import { IDisposable, toDisposable } from 'vs/base/common/lifecycle';
++import { Disposable, IDisposable, toDisposable } from 'vs/base/common/lifecycle';
+ import { ItemActivation, IQuickNavigateConfiguration, IQuickPick, IQuickPickItem } from 'vs/platform/quickinput/common/quickInput';
+ import { Registry } from 'vs/platform/registry/common/platform';
+@@ -200,4 +200,8 @@ export class QuickAccessRegistry implements IQuickAccessRegistry {
+ 
+ 	registerQuickAccessProvider(provider: IQuickAccessProviderDescriptor): IDisposable {
++		if (['debug ', 'debug consoles ', 'task ', 'term '].includes(provider.prefix)) {
++			return Disposable.None;
++		}
++
+ 
+ 		// Extract the default provider when no prefix is present
+diff --git a/src/vs/workbench/browser/parts/editor/editorGroupWatermark.ts b/src/vs/workbench/browser/parts/editor/editorGroupWatermark.ts
+index 3c4ac7d..8d4636b 100644
+--- a/src/vs/workbench/browser/parts/editor/editorGroupWatermark.ts
++++ b/src/vs/workbench/browser/parts/editor/editorGroupWatermark.ts
+@@ -31,6 +31,4 @@ const openRecent: WatermarkEntry = { text: localize('watermark.openRecent', "Ope
+ const newUntitledFileMacOnly: WatermarkEntry = { text: localize('watermark.newUntitledFile', "New Untitled Text File"), id: 'workbench.action.files.newUntitledFile', mac: true };
+ const findInFiles: WatermarkEntry = { text: localize('watermark.findInFiles', "Find in Files"), id: 'workbench.action.findInFiles' };
+-const toggleTerminal: WatermarkEntry = { text: localize({ key: 'watermark.toggleTerminal', comment: ['toggle is a verb here'] }, "Toggle Terminal"), id: 'workbench.action.terminal.toggleTerminal', when: ContextKeyExpr.equals('terminalProcessSupported', true) };
+-const startDebugging: WatermarkEntry = { text: localize('watermark.startDebugging', "Start Debugging"), id: 'workbench.action.debug.start', when: ContextKeyExpr.equals('terminalProcessSupported', true) };
+ const toggleFullscreen: WatermarkEntry = { text: localize({ key: 'watermark.toggleFullscreen', comment: ['toggle is a verb here'] }, "Toggle Full Screen"), id: 'workbench.action.toggleFullScreen', when: ContextKeyExpr.equals('terminalProcessSupported', true).negate() };
+ const showSettings: WatermarkEntry = { text: localize('watermark.showSettings', "Show Settings"), id: 'workbench.action.openSettings', when: ContextKeyExpr.equals('terminalProcessSupported', true).negate() };
+@@ -49,6 +47,4 @@ const folderEntries = [
+ 	quickAccess,
+ 	findInFiles,
+-	startDebugging,
+-	toggleTerminal,
+ 	toggleFullscreen,
+ 	showSettings

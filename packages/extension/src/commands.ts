@@ -5,7 +5,7 @@ import * as vscode from "vscode";
 import { exportDocx, exportTxt, resolveProfile } from "@novelpad/core";
 import type { ProjectStore } from "./store";
 import type { Linter } from "./features/linter";
-import type { ChaptersProvider } from "./views/chapters";
+import { chapterStatusLabel, type ChaptersProvider } from "./views/chapters";
 import type { EntitiesProvider } from "./views/entities";
 import { chapterTemplate, characterTemplate, toId } from "./templates";
 
@@ -82,7 +82,41 @@ export function registerCommands(
 
   cmd("novelpad.openChapter", async (ch?: { path: string }) => {
     if (!ch) return;
-    await vscode.window.showTextDocument(vscode.Uri.file(ch.path), { preview: false });
+    const uri = vscode.Uri.file(ch.path);
+    const isOpen = vscode.window.tabGroups.all.some((group) => group.tabs.some((tab) =>
+      tab.input instanceof vscode.TabInputText && tab.input.uri.toString() === uri.toString(),
+    ));
+    const editor = await vscode.window.showTextDocument(uri, { preview: false });
+    if (isOpen || !editor.selection.isEmpty || editor.document.offsetAt(editor.selection.active) !== 0) return;
+    const header = /^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)(?:[ \t]*\r?\n)*/.exec(editor.document.getText());
+    if (!header) return;
+    const body = editor.document.positionAt(header[0].length);
+    editor.selection = new vscode.Selection(body, body);
+    editor.revealRange(editor.selection, vscode.TextEditorRevealType.AtTop);
+  });
+
+  cmd("novelpad.jumpChapter", async () => {
+    const project = store.project;
+    if (!project?.chapters.length) return;
+    const active = vscode.window.activeTextEditor?.document.uri.fsPath;
+    const items = project.chapters.map((chapter) => {
+      const { title, volume, status } = chapter.frontmatter;
+      return {
+        label: title,
+        description: [volume, chapterStatusLabel(status), `${chapter.wordCount.toLocaleString()} 字`].filter(Boolean).join(" · "),
+        detail: chapter.path === active ? `当前章节 · ${chapter.relativePath}` : chapter.relativePath,
+        chapter,
+      };
+    });
+    const picked = await vscode.window.showQuickPick(items, {
+      title: "跳到章节",
+      placeHolder: "搜索标题、卷名或文件名",
+      matchOnDescription: true,
+      matchOnDetail: true,
+    });
+    if (!picked || store.project?.root !== project.root) return;
+    const chapter = store.project.chapters.find((item) => item.path === picked.chapter.path);
+    if (chapter) await vscode.commands.executeCommand("novelpad.openChapter", chapter);
   });
 
   cmd("novelpad.openEntity", async (e?: { path: string }) => {

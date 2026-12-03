@@ -1,0 +1,43 @@
+diff --git a/src/vs/workbench/browser/layout.ts b/src/vs/workbench/browser/layout.ts
+index 810c53f..960dfa2 100644
+--- a/src/vs/workbench/browser/layout.ts
++++ b/src/vs/workbench/browser/layout.ts
+@@ -4,4 +4,5 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
++import { isCodeViewContainer } from 'vs/platform/novelpad/common/writingInterface';
+ import { Disposable, DisposableStore } from 'vs/base/common/lifecycle';
+ import { Event, Emitter } from 'vs/base/common/event';
+@@ -659,5 +660,7 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
+ 		// Panel View Container To Restore
+ 		if (this.isVisible(Parts.PANEL_PART)) {
+-			const viewContainerToRestore = this.storageService.get(PanelPart.activePanelSettingsKey, StorageScope.WORKSPACE, this.viewDescriptorService.getDefaultViewContainer(ViewContainerLocation.Panel)?.id);
++			const defaultPanelId = this.viewDescriptorService.getDefaultViewContainer(ViewContainerLocation.Panel)?.id;
++			const savedPanelId = this.storageService.get(PanelPart.activePanelSettingsKey, StorageScope.WORKSPACE, defaultPanelId);
++			const viewContainerToRestore = savedPanelId && isCodeViewContainer(savedPanelId) ? defaultPanelId : savedPanelId;
+ 
+ 			if (viewContainerToRestore) {
+diff --git a/src/vs/workbench/contrib/quickaccess/browser/viewQuickAccess.ts b/src/vs/workbench/contrib/quickaccess/browser/viewQuickAccess.ts
+index 3f7e8e9..ab8059c 100644
+--- a/src/vs/workbench/contrib/quickaccess/browser/viewQuickAccess.ts
++++ b/src/vs/workbench/contrib/quickaccess/browser/viewQuickAccess.ts
+@@ -4,4 +4,5 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
++import { isCodeViewContainer } from 'vs/platform/novelpad/common/writingInterface';
+ import { localize } from 'vs/nls';
+ import { IQuickPickSeparator, IQuickInputService, ItemActivation } from 'vs/platform/quickinput/common/quickInput';
+@@ -116,5 +117,5 @@ export class ViewQuickAccessProvider extends PickerQuickAccessProvider<IViewQuic
+ 
+ 		const addPaneComposites = (location: ViewContainerLocation, containerLabel: string) => {
+-			const paneComposites = this.paneCompositeService.getPaneComposites(location);
++			const paneComposites = this.paneCompositeService.getPaneComposites(location).filter(pane => !isCodeViewContainer(pane.id));
+ 			const visiblePaneCompositeIds = this.paneCompositeService.getVisiblePaneCompositeIds(location);
+ 
+@@ -154,5 +155,5 @@ export class ViewQuickAccessProvider extends PickerQuickAccessProvider<IViewQuic
+ 
+ 		const addPaneCompositeViews = (location: ViewContainerLocation) => {
+-			const paneComposites = this.paneCompositeService.getPaneComposites(location);
++			const paneComposites = this.paneCompositeService.getPaneComposites(location).filter(pane => !isCodeViewContainer(pane.id));
+ 			for (const paneComposite of paneComposites) {
+ 				const viewContainer = this.viewDescriptorService.getViewContainerById(paneComposite.id);

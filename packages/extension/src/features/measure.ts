@@ -64,8 +64,7 @@ const STATE_KEY = "novelpad.centeredWorkspaces";
  * `centeredLayoutWidget` 是 undefined，翻转命令会直接抛。上游自己也是
  * 等 `mainPart.whenRestored` 之后才碰这块（layout.ts:489）。
  *
- * 1.5s 比书房的 700ms 更晚：书房那一步会打开 webview，等它就位再切，
- * 居中一次算准，不会出现「先居中书房、再重排」的闪动。
+ * 桌面壳由布局服务决定哪些编辑内容使用居中版式。
  */
 const DEFER_MS = 1500;
 

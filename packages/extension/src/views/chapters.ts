@@ -2,10 +2,12 @@
  * 章节树：按卷分组，显示状态点与字数
  */
 import * as vscode from "vscode";
-import type { Chapter } from "@novelpad/core";
+import type { Chapter, ChapterStatus } from "@novelpad/core";
 import type { ProjectStore } from "../store";
 
-const STATUS_LABEL = { draft: "初稿", revision: "修改中", final: "定稿" } as const;
+export function chapterStatusLabel(status: ChapterStatus | undefined): string {
+  return status === "final" ? "已定稿" : status === "revision" ? "修改中" : "初稿";
+}
 
 export class ChaptersProvider implements vscode.TreeDataProvider<Node> {
   private readonly _emitter = new vscode.EventEmitter<Node | undefined>();
@@ -40,7 +42,7 @@ export class ChaptersProvider implements vscode.TreeDataProvider<Node> {
           const item = new vscode.TreeItem(vol, vscode.TreeItemCollapsibleState.Expanded) as Node;
           item.id = `vol:${vol}`;
           item.iconPath = new vscode.ThemeIcon("library");
-          item.description = `${chs.length} 章 · ${total} 字`;
+          item.description = `${chs.length} 章 · ${total.toLocaleString()} 字`;
           item.contextValue = "volume";
           item.children = chs.map((c) => this.chapterItem(c));
           out.push(item);
@@ -62,7 +64,11 @@ export class ChaptersProvider implements vscode.TreeDataProvider<Node> {
       arguments: [ch],
     };
     item.tooltip = this.tooltip(ch);
-    item.description = `${STATUS_LABEL[status]} · ${ch.wordCount.toLocaleString("zh-CN")} 字`;
+    const statusLabel = chapterStatusLabel(status);
+    item.description = `${statusLabel} · ${ch.wordCount.toLocaleString("zh-CN")} 字`;
+    item.accessibilityInformation = {
+      label: `${ch.frontmatter.title}，${statusLabel}，${ch.wordCount.toLocaleString("zh-CN")} 字`,
+    };
     item.iconPath = new vscode.ThemeIcon(
       status === "final" ? "pass-filled" : status === "revision" ? "edit" : "circle-large-outline",
     );
@@ -73,8 +79,10 @@ export class ChaptersProvider implements vscode.TreeDataProvider<Node> {
   private tooltip(ch: Chapter): vscode.MarkdownString {
     const fm = ch.frontmatter;
     const md = new vscode.MarkdownString();
-    md.appendMarkdown(`**${fm.title}**\n\n`);
-    md.appendMarkdown(`序号 ${fm.order} · ${STATUS_LABEL[fm.status ?? "draft"]} · ${ch.wordCount.toLocaleString("zh-CN")} 字\n\n`);
+    md.appendText(fm.title);
+    md.appendMarkdown("\n\n");
+    md.appendText(`序号 ${fm.order} · ${chapterStatusLabel(fm.status)} · ${ch.wordCount.toLocaleString("zh-CN")} 字`);
+    md.appendMarkdown("\n\n");
     if (fm.pov) md.appendMarkdown(`视角：${fm.pov}\n\n`);
     if (fm.characters?.length) md.appendMarkdown(`出场：${fm.characters.join("、")}\n\n`);
     if (fm.foreshadows?.length) {

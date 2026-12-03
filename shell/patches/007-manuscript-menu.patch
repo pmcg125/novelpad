@@ -1,0 +1,82 @@
+diff --git a/src/vs/platform/menubar/electron-main/menubar.ts b/src/vs/platform/menubar/electron-main/menubar.ts
+index d8bafd6..0dafcf3 100644
+--- a/src/vs/platform/menubar/electron-main/menubar.ts
++++ b/src/vs/platform/menubar/electron-main/menubar.ts
+@@ -329,18 +329,8 @@ export class Menubar {
+ 		}
+ 
+-		// Debug
+-		if (this.shouldDrawMenu('Run')) {
+-			const debugMenu = new Menu();
+-			const debugMenuItem = new MenuItem({ label: this.mnemonicLabel(nls.localize({ key: 'mRun', comment: ['&& denotes a mnemonic'] }, "&&Run")), submenu: debugMenu });
+-			this.setMenuById(debugMenu, 'Run');
+-			menubar.append(debugMenuItem);
+-		}
+-
+-		// Terminal
+-		if (this.shouldDrawMenu('Terminal')) {
+-			const terminalMenu = new Menu();
+-			const terminalMenuItem = new MenuItem({ label: this.mnemonicLabel(nls.localize({ key: 'mTerminal', comment: ['&& denotes a mnemonic'] }, "&&Terminal")), submenu: terminalMenu });
+-			this.setMenuById(terminalMenu, 'Terminal');
+-			menubar.append(terminalMenuItem);
++		if (this.shouldDrawMenu('Manuscript')) {
++			const manuscriptMenu = new Menu();
++			this.setMenuById(manuscriptMenu, 'Manuscript');
++			menubar.append(new MenuItem({ label: this.mnemonicLabel('稿件(&&M)'), submenu: manuscriptMenu }));
+ 		}
+ 
+diff --git a/src/vs/workbench/browser/workbench.contribution.ts b/src/vs/workbench/browser/workbench.contribution.ts
+index 4b8492f..076a5b4 100644
+--- a/src/vs/workbench/browser/workbench.contribution.ts
++++ b/src/vs/workbench/browser/workbench.contribution.ts
+@@ -4,4 +4,5 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
++import 'vs/workbench/browser/novelpadManuscriptMenu';
+ import { Registry } from 'vs/platform/registry/common/platform';
+ import { localize } from 'vs/nls';
+diff --git a/src/vs/workbench/contrib/markers/browser/markers.contribution.ts b/src/vs/workbench/contrib/markers/browser/markers.contribution.ts
+index d4c8ef2..467bea9 100644
+--- a/src/vs/workbench/contrib/markers/browser/markers.contribution.ts
++++ b/src/vs/workbench/contrib/markers/browser/markers.contribution.ts
+@@ -134,7 +134,8 @@ const markersViewIcon = registerIcon('markers-view-icon', Codicon.warning, local
+ 
+ // markers view container
++const manuscriptProblems = { value: '稿件问题', original: 'Manuscript Problems' };
+ const VIEW_CONTAINER: ViewContainer = Registry.as<IViewContainersRegistry>(ViewContainerExtensions.ViewContainersRegistry).registerViewContainer({
+ 	id: Markers.MARKERS_CONTAINER_ID,
+-	title: Messages.MARKERS_PANEL_TITLE_PROBLEMS,
++	title: manuscriptProblems,
+ 	icon: markersViewIcon,
+ 	hideIfEmpty: true,
+@@ -142,10 +143,10 @@ const VIEW_CONTAINER: ViewContainer = Registry.as<IViewContainersRegistry>(ViewC
+ 	ctorDescriptor: new SyncDescriptor(ViewPaneContainer, [Markers.MARKERS_CONTAINER_ID, { mergeViewWithContainerWhenSingleView: true }]),
+ 	storageId: Markers.MARKERS_VIEW_STORAGE_ID,
+-}, ViewContainerLocation.Panel, { doNotRegisterOpenCommand: true });
++}, ViewContainerLocation.Panel, { doNotRegisterOpenCommand: true, isDefault: true });
+ 
+ Registry.as<IViewsRegistry>(ViewContainerExtensions.ViewsRegistry).registerViews([{
+ 	id: Markers.MARKERS_VIEW_ID,
+ 	containerIcon: markersViewIcon,
+-	name: Messages.MARKERS_PANEL_TITLE_PROBLEMS,
++	name: manuscriptProblems,
+ 	canToggleVisibility: false,
+ 	canMoveView: true,
+@@ -153,5 +154,5 @@ Registry.as<IViewsRegistry>(ViewContainerExtensions.ViewsRegistry).registerViews
+ 	openCommandActionDescriptor: {
+ 		id: 'workbench.actions.view.problems',
+-		mnemonicTitle: localize({ key: 'miMarker', comment: ['&& denotes a mnemonic'] }, "&&Problems"),
++		mnemonicTitle: '稿件问题',
+ 		keybindings: { primary: KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyM },
+ 		order: 0,
+diff --git a/src/vs/workbench/contrib/terminal/browser/terminal.contribution.ts b/src/vs/workbench/contrib/terminal/browser/terminal.contribution.ts
+index 76e54cc..4a8185d 100644
+--- a/src/vs/workbench/contrib/terminal/browser/terminal.contribution.ts
++++ b/src/vs/workbench/contrib/terminal/browser/terminal.contribution.ts
+@@ -130,5 +130,5 @@ const VIEW_CONTAINER = Registry.as<IViewContainersRegistry>(ViewContainerExtensi
+ 	hideIfEmpty: true,
+ 	order: 3,
+-}, ViewContainerLocation.Panel, { doNotRegisterOpenCommand: true, isDefault: true });
++}, ViewContainerLocation.Panel, { doNotRegisterOpenCommand: true });
+ Registry.as<IViewsRegistry>(ViewContainerExtensions.ViewsRegistry).registerViews([{
+ 	id: TERMINAL_VIEW_ID,

@@ -18,43 +18,23 @@
 | 自绘图标（活动栏、树视图） | ✅ 完全 | 我们贡献的 `svg` 资源 |
 | 元素的**增删**（标题栏加字数、侧栏加页脚） | ⚠️ 间接 | 状态栏项 / 视图 `viewsWelcome` / 自绘 webview；真增删要 patch |
 | 活动栏宽度（48px）、标题栏高度（35px）、状态栏高度 | ❌ | 是 TS 里的 layout 常量，改就得 patch |
-| 内核菜单项（终端 / 调试 / 源控制） | ❌ 配置级不可 | 菜单整体隐藏要改源码（见下） |
+| 内核开发入口（运行调试 / 测试 / 任务 / 终端） | ❌ 配置级不可 | 由桌面壳调整视图、菜单和默认快捷键 |
 
 **决策**：布局常量一个都不改。为 4px 宽度去维护一个 TS 补丁不划算，且会随上游 layout 重构而碎。
 视觉差异靠**留白、分割线、字体、色彩**做出来——这也是 `DESIGN.md` 的原则（工具退后）。
 
-### 1.1 菜单栏：为什么必须打一个补丁
+### 1.1 顶部菜单栏
 
-`window.menuBarVisibility` 的 scope 是 **`ConfigurationScope.APPLICATION`**
-（`src/vs/workbench/browser/workbench.contribution.ts:673`）。
+桌面壳沿用上游的 `window.menuBarVisibility: "classic"`，正常窗口启动即显示顶部菜单。
+作者可以通过「视图 → 外观」调整菜单栏，显式设置由 VS Code 保留。
+该键属于 `ConfigurationScope.APPLICATION`，扩展的 `configurationDefaults`
+无法覆盖它。
 
-而扩展的 `configurationDefaults` 只接受四类 scope：
+Windows 首启动验收通过 CDP 检查菜单项真实可见，并验证内置的中文语言包生效。
 
-```ts
-// src/vs/workbench/api/common/configurationExtensionPoint.ts
-const allowedScopes = [
-  ConfigurationScope.MACHINE_OVERRIDABLE,
-  ConfigurationScope.WINDOW,
-  ConfigurationScope.RESOURCE,
-  ConfigurationScope.LANGUAGE_OVERRIDABLE,
-];
-// 不在其中的键会被静默丢弃，只留一条 warning
-delete overrides[key];
-```
-
-所以**扩展永远设不了它**。唯一的替代是让用户手工改 `settings.json`——写作工具的用户不会干这事。
-
-结论：打一个一行的 `default` 补丁（`shell/patches/001-menubar-toggle.patch`），
-把默认值从 `classic` 改成 **`toggle`**：
-
-- `hidden` 太狠——「文件 / 编辑 / 格式」完全没有入口，而小说作者需要「导出」这类菜单；
-- `toggle` 默认不可见，**按一次 Alt 就出来**，正是我们要的「工具退后，但不消失」。
-
-不能用 `workbench.action.toggleMenuBar` 之类的运行时命令代替：
-那是「切换」，用户重启后回到默认值，治不了默认态。
-
-同理，**活动栏可见性**不要用 `workbench.activityBar.visible`：
-该键在 1.85.0 已 deprecated 并迁移到 `workbench.activityBar.location`。
+顶部「稿件」菜单提供书房、新建作品、设定检查、稿件问题、字数、时间线与导出入口。
+底部面板默认打开「稿件问题」，用于定位设定矛盾和正文诊断。
+运行调试、代码测试、终端任务和远程开发入口从壳的写作界面移除，相关服务留给扩展宿主。
 
 ---
 
@@ -194,10 +174,8 @@ VS Code 的 Markdown 编辑器是等宽代码编辑器，直接用来写小说�
 
 只对 Markdown 生效的项用语言级覆盖：`"[markdown]": { ... }`。
 
-**`window.menuBarVisibility` 不在这份清单里**：它的 scope 是 `APPLICATION`，
-扩展贡献会被静默丢弃，只能走壳补丁（见 §1.1）。
-同理不要写 `workbench.activityBar.visible`（1.85.0 已废弃并迁移到
-`workbench.activityBar.location`，且它是布局偏好，不该被 IDE 写进稿件仓库）。
+菜单栏沿用上游的应用级默认值（见 §1.1）。
+活动栏位置由 `workbench.activityBar.location` 管理，布局偏好保存在 VS Code 中。
 
 **必跑的自检**：
 
@@ -261,12 +239,13 @@ export async function toggleFocusMode() {
 
 ## 6. L5：书房（替代 Welcome 页）
 
-不上补丁。启动时判断「没有可见编辑器 + 非恢复会话」→ 打开 webview：
+启动时由扩展检查是否恢复了文本编辑器，空白窗口打开书房页面：
 
 ```
 onStartupFinished
   → 若 window.tabGroups.all 全空 且 config.novelpad.openStudioOnStartup
-  → 打开 "NovelPad 书房"（WebviewPanel，ViewColumn.One）
+  → 打开「书房」（WebviewPanel，ViewColumn.One）
+  → 展开 NovelPad 侧栏，将「书房」入口放在「章节」之前
 ```
 
 内容（复用 `views/graph.ts` 的自绘范式，零依赖）：
@@ -276,7 +255,13 @@ onStartupFinished
 - 下：待回收伏笔（`due` 已过）、未完成的章节（`status: draft`）
 - 底：新建 / 打开 / 导入 `.npbundle`
 
-Webview 只在「无编辑器」时出现，一旦打开文件就 `dispose`，不占资源。
+NovelPad 壳在书房活动时省去编辑组标题栏与居中留白，让页面占满编辑区。
+作者可以从侧栏再次打开书房，也可以在页内关闭。回到文本编辑器时恢复原来的编辑布局。
+
+### 6.1 Novel Copilot 聊天
+
+从章节工具栏或命令面板打开聊天。NovelPad 壳将聊天注册到辅助侧栏，默认位于写作区右侧。
+标准 VS Code 使用扩展的活动栏入口。聊天使用作品设定回答，作者可在保留正文视图的同时追问。
 
 ---
 

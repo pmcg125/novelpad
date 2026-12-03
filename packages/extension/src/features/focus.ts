@@ -22,9 +22,6 @@
  */
 import * as vscode from "vscode";
 
-/** Zen 已开启时 setContext 会置为 true，但扩展侧读不到；这里只做展示用 */
-const ZEN_ON_HINT = "NovelPad：专注模式（Esc 或再按一次退出）";
-
 /**
  * 进入 / 退出专注模式。
  * 上游只有 toggleZenMode 与 exitZenMode 两个命令（layoutActions.ts），
@@ -34,7 +31,6 @@ const ZEN_ON_HINT = "NovelPad：专注模式（Esc 或再按一次退出）";
  */
 export async function toggleFocusMode(): Promise<void> {
   await vscode.commands.executeCommand("workbench.action.toggleZenMode");
-  vscode.window.setStatusBarMessage(ZEN_ON_HINT, 3000);
 }
 
 /** exitZenMode 自带 `when: InEditorZenModeContext`，不在 Zen 里时是 no-op，可安全直接调 */

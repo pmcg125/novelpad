@@ -4,7 +4,7 @@
 import * as vscode from "vscode";
 import { execFileSync } from "node:child_process";
 import { ProjectStore } from "./store";
-import { ChaptersProvider } from "./views/chapters";
+import { chapterStatusLabel, ChaptersProvider } from "./views/chapters";
 import { EntitiesProvider } from "./views/entities";
 import { Linter } from "./features/linter";
 import { registerLanguageFeatures } from "./features/language";
@@ -14,10 +14,11 @@ import { VersionManager } from "./features/version";
 import { ProseDecorator } from "./features/typeset";
 import { AnnotationsFeature } from "./features/annotations";
 import { registerCopilot } from "./copilot";
+import { registerCopilotChat } from "./copilot/chat-view";
 import { registerRagAndDecision } from "./decision";
 import { openGraph, refreshGraph } from "./views/graph";
 import { openTimeline, openTimelineAIOnly, refreshTimeline } from "./views/timeline";
-import { closeStudioIfIdle, maybeOpenStudio, openStudio, recordStudioChapter, refreshStudio } from "./views/studio";
+import { closeStudio, maybeOpenStudio, openStudio, recordStudioChapter, refreshStudio } from "./views/studio";
 import { BranchManager, listMergeableBranches } from "./features/branches";
 import { applyShellTheme } from "./features/shell-theme";
 import { scheduleShellMeasure } from "./features/measure";
@@ -63,6 +64,12 @@ export function activate(context: vscode.ExtensionContext): void {
 
   // Novel Copilot
   const copilot = registerCopilot(context, store, version);
+  registerCopilotChat(store, context);
+  context.subscriptions.push(
+    vscode.commands.registerCommand("novelpad.copilot.openChat", () =>
+      vscode.commands.executeCommand("novelpad.copilot.chat.focus"),
+    ),
+  );
 
   // RAG + 决策模型（注入 Copilot）
   registerRagAndDecision(context, store, copilot.continuation);
@@ -222,17 +229,16 @@ export function activate(context: vscode.ExtensionContext): void {
   annotations.attachBadge(annotationTree);
   context.subscriptions.push(output, annotations, annotationTree);
 
-  // 书房（L5）：替代 Welcome 页。只在没有编辑器时出现。
-  // 不给它单独注册「关闭」命令：从命令面板调用时若书房没开，那句
-  // closeActiveEditor 会关掉作者正在写的正文。标签页自带关闭按钮。
+  // 书房也可以从侧栏或命令面板打开。
   context.subscriptions.push(
     vscode.commands.registerCommand("novelpad.studio", () => openStudio(context, store)),
   );
-  // 一旦作者打开正文，书房就该让位——它不是挡在稿子前面的一个标签页
+  // 切回文本编辑器时关闭书房。
   context.subscriptions.push(
     vscode.window.onDidChangeActiveTextEditor((editor) => {
-      if (editor) recordStudioChapter(context, store, editor);
-      closeStudioIfIdle();
+      if (!editor) return;
+      recordStudioChapter(context, store, editor);
+      closeStudio();
     }),
   );
 
@@ -287,6 +293,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   // 状态栏：当前章节字数 / 全书字数
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+  status.name = "NovelPad 字数";
   status.command = "novelpad.stats";
   context.subscriptions.push(status);
 
@@ -300,11 +307,16 @@ export function activate(context: vscode.ExtensionContext): void {
     const doc = vscode.window.activeTextEditor?.document;
     const ch = doc ? store.project.chapters.find((c) => c.path === doc.uri.fsPath) : undefined;
     status.text = ch ? `$(book) ${ch.wordCount.toLocaleString()} / ${total.toLocaleString()} 字` : `$(book) ${total.toLocaleString()} 字`;
+    status.tooltip = ch
+      ? `${ch.frontmatter.title} · ${chapterStatusLabel(ch.frontmatter.status)}\n本章 ${ch.wordCount.toLocaleString()} 字 · 全书 ${total.toLocaleString()} 字\n点击查看字数明细`
+      : `《${store.project.config.title}》共 ${total.toLocaleString()} 字\n点击查看字数明细`;
     status.show();
   };
 
   store.onDidChange(() => {
     recordStudioChapter(context, store);
+    void vscode.commands.executeCommand("setContext", "novelpad.hasProject", Boolean(store.project));
+    void vscode.commands.executeCommand("setContext", "novelpad.hasChapters", Boolean(store.project?.chapters.length));
     chapters.refresh();
     entities.refresh();
     updateStatus();
@@ -334,8 +346,7 @@ export function activate(context: vscode.ExtensionContext): void {
     // 刷新完成后再判断：作品名与字数要能立刻显示在书房首页上
     maybeOpenStudio(context, store);
     // 正文栏宽：壳里第一次进这个工作区时切成居中版式。
-    // 放在书房之后是有意的——它比书房晚 800ms 触发，等 webview 就位
-    // 再排版，居中一次算准，不会出现「先居中书房、再重排」的闪动。
+    // 等主编辑区完成恢复再设置版式。
     measureTimer = scheduleShellMeasure(context);
   });
 }

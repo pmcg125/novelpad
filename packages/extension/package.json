@@ -41,11 +41,22 @@
           "id": "novelpad",
           "title": "NovelPad",
           "icon": "assets/activity.svg"
+        },
+        {
+          "id": "novelpad-copilot",
+          "title": "Novel Copilot",
+          "icon": "$(comment-discussion)"
         }
       ]
     },
     "views": {
       "novelpad": [
+        {
+          "id": "novelpad.studioHome",
+          "name": "书房",
+          "icon": "assets/book.svg",
+          "initialSize": 12
+        },
         {
           "id": "novelpad.chapters",
           "name": "章节",
@@ -59,29 +70,43 @@
         {
           "id": "novelpad.graph",
           "name": "图谱",
-          "icon": "assets/graph.svg"
+          "icon": "assets/graph.svg",
+          "visibility": "collapsed"
         },
         {
           "id": "novelpad.annotations",
           "name": "批注",
-          "icon": "assets/annotations.svg"
+          "icon": "assets/annotations.svg",
+          "visibility": "collapsed"
         },
         {
           "id": "novelpad.branches",
           "name": "支线",
           "icon": "assets/branches.svg",
+          "visibility": "collapsed",
           "contextualTitle": "支线（分工合写）"
+        }
+      ],
+      "novelpad-copilot": [
+        {
+          "id": "novelpad.copilot.chat",
+          "name": "Novel Copilot",
+          "type": "webview"
         }
       ]
     },
     "viewsWelcome": [
       {
+        "view": "novelpad.studioHome",
+        "contents": "[打开书房](command:novelpad.studio)"
+      },
+      {
         "view": "novelpad.chapters",
-        "contents": "还没有打开作品。\n[新建作品](command:novelpad.initProject)\n[打开作品文件夹](command:vscode.openFolder)\n\n用 Markdown 写作：章节、角色、世界观都是文件。"
+        "contents": "还没有打开作品。\n[新建作品](command:novelpad.initProject)\n[打开作品文件夹](command:vscode.openFolder)"
       },
       {
         "view": "novelpad.graph",
-        "contents": "图谱会从角色卡的 relations、章节的 characters / locations 和伏笔声明自动生成。\n[打开关系云图](command:novelpad.graph.open)\n[打开剧情发展链](command:novelpad.graph.chain)"
+        "contents": "[打开关系云图](command:novelpad.graph.open)\n[打开剧情发展链](command:novelpad.graph.chain)"
       }
     ],
     "commands": [
@@ -239,7 +264,20 @@
       {
         "command": "novelpad.focusMode",
         "title": "专注模式",
-        "category": "NovelPad"
+        "category": "NovelPad",
+        "icon": "$(screen-full)"
+      },
+      {
+        "command": "novelpad.jumpChapter",
+        "title": "跳到章节",
+        "category": "NovelPad",
+        "icon": "$(list-unordered)"
+      },
+      {
+        "command": "novelpad.copilot.openChat",
+        "title": "打开 Novel Copilot 聊天",
+        "category": "NovelPad",
+        "icon": "$(comment-discussion)"
       },
       {
         "command": "novelpad.timeline",
@@ -402,6 +440,23 @@
       }
     ],
     "menus": {
+      "editor/title": [
+        {
+          "command": "novelpad.jumpChapter",
+          "when": "resourceLangId == markdown && novelpad.hasChapters",
+          "group": "navigation@10"
+        },
+        {
+          "command": "novelpad.focusMode",
+          "when": "resourceLangId == markdown && novelpad.hasChapters",
+          "group": "navigation@11"
+        },
+        {
+          "command": "novelpad.copilot.openChat",
+          "when": "resourceLangId == markdown && novelpad.hasChapters",
+          "group": "navigation@12"
+        }
+      ],
       "view/title": [
         {
           "command": "novelpad.newChapter",
@@ -482,11 +537,6 @@
           "command": "novelpad.branch.open",
           "when": "view == novelpad.chapters",
           "group": "2_branch@2"
-        },
-        {
-          "command": "novelpad.studio",
-          "when": "view == novelpad.chapters",
-          "group": "navigation@9"
         }
       ],
       "view/item/context": [
@@ -547,6 +597,10 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "novelpad.jumpChapter",
+          "when": "novelpad.hasChapters"
+        },
         {
           "command": "novelpad.openChapter",
           "when": "false"
@@ -638,6 +692,8 @@
       "markdown.preview.lineHeight": 2,
       "markdown.preview.breaks": true,
       "[markdown]": {
+        "editor.padding.top": 24,
+        "editor.padding.bottom": 32,
         "editor.quickSuggestions": {
           "other": "off",
           "comments": "off",
@@ -811,7 +867,7 @@
         "novelpad.openStudioOnStartup": {
           "type": "boolean",
           "default": true,
-          "description": "启动时若没有打开任何文件，显示书房首页（代替 VS Code 的欢迎页）。",
+          "description": "启动时若没有恢复正文或其他文件，打开书房首页和 NovelPad 侧栏。",
           "scope": "window"
         },
         "novelpad.host.remote": {

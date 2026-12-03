@@ -6,8 +6,8 @@
  * 有哪些线索还没收」。
  *
  * 两条硬约束：
- *   1. **只在没有编辑器时出现**。一旦打开任何文件立刻 dispose——它不该
- *      变成挡在正文前面的一个标签页。
+ *   1. 空白窗口启动时打开书房。用户也可以从侧栏再次进入书房。
+ *      回到文本编辑器时关闭书房。
  *   2. **零依赖、自绘 SVG**。与 graph.ts 同一范式，深浅主题靠 vscode 变量
  *      自动适配，装到标准 VS Code 里也不破相。
  */
@@ -68,7 +68,9 @@ export function maybeOpenStudio(context: vscode.ExtensionContext, store: Project
   if (!vscode.workspace.getConfiguration("novelpad").get<boolean>("openStudioOnStartup", true)) return;
 
   setTimeout(() => {
-    if (!hasVisibleEditor()) openStudio(context, store);
+    if (hasVisibleEditor()) return;
+    openStudio(context, store);
+    void vscode.commands.executeCommand("novelpad.studioHome.focus", { preserveFocus: true });
   }, 700);
 }
 
@@ -86,7 +88,6 @@ export function openStudio(context: vscode.ExtensionContext, store: ProjectStore
   panel = vscode.window.createWebviewPanel("novelpad.studio", PANEL_TITLE, vscode.ViewColumn.One, {
     enableScripts: true,
     retainContextWhenHidden: true,
-    // 书房里不显示编辑器工具栏上的那些按钮
     localResourceRoots: [],
   });
   panel.iconPath = vscode.Uri.joinPath(context.extensionUri, "assets", "book.svg");
@@ -99,9 +100,7 @@ export function openStudio(context: vscode.ExtensionContext, store: ProjectStore
   void pushAll(context, store);
 }
 
-/** 有正文可看时把书房关掉——它只在「没东西可看」时才有存在意义 */
-export function closeStudioIfIdle(): void {
-  if (!hasVisibleEditor()) return;
+export function closeStudio(): void {
   panel?.dispose();
 }
 
@@ -305,6 +304,10 @@ async function onMessage(
   msg: { type: string; [k: string]: unknown },
 ): Promise<void> {
   switch (msg.type) {
+    case "close":
+      closeStudio();
+      return;
+
     case "ready":
       await pushAll(context, store);
       return;
@@ -324,7 +327,7 @@ async function onMessage(
       const order = Number(msg.order);
       const ch = store.project?.chapters.find((c) => typeof msg.path === "string" ? c.relativePath === msg.path : c.frontmatter.order === order);
       if (!ch) return;
-      await vscode.window.showTextDocument(vscode.Uri.file(ch.path), { preview: false });
+      await vscode.commands.executeCommand("novelpad.openChapter", ch);
       return;
     }
 
@@ -404,17 +407,15 @@ body {
   font-size: 13px; color: var(--fg); background: var(--bg);
   height: 100vh; overflow: auto;
 }
-.sheet { max-width: 980px; margin: 0 auto; padding: 46px 40px 64px; }
+.sheet { max-width: 1120px; margin: 0 auto; padding: clamp(28px, 5vw, 56px) clamp(22px, 5vw, 64px) 56px; }
 
 /* ---------- 页头 ---------- */
-.top { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; margin-bottom: 34px; }
+.top { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 12px 24px; margin-bottom: 36px; }
+.top-actions { display: flex; align-items: center; gap: 6px; }
 .top .greet { font-size: 12px; color: var(--muted); letter-spacing: .1em; }
 .top h1 { font-family: var(--serif); font-size: 30px; font-weight: 600; letter-spacing: .02em; margin-top: 6px; line-height: 1.3; }
 .top h1 .num { font-size: 15px; color: var(--muted); font-family: var(--vscode-font-family); margin-left: 10px; letter-spacing: 0; }
 .top .author { font-size: 12px; color: var(--muted); margin-top: 6px; }
-
-/* 一条细横线当作「扉页」分隔，比卡片边框安静 */
-.rule { height: 1px; background: var(--border); margin: 0 0 30px; }
 
 /* ---------- 上半：进度环 + 本周曲线 ---------- */
 .duo { display: grid; grid-template-columns: 220px 1fr; gap: 28px; margin-bottom: 36px; align-items: start; }
@@ -506,14 +507,13 @@ body.dark .top h1 { font-weight: 650; }
 /* 一段手写体的题记，纯装饰但让页面不像仪表盘 */
 .epigraph { font-family: var(--serif); font-size: 13px; color: var(--faint); line-height: 1.9; margin-top: 40px; text-align: center; }
 
-@media (max-width: 760px) {
-  .sheet { padding: 30px 22px 48px; }
+@media (max-width: 620px) {
   .duo { grid-template-columns: 1fr; }
   .top h1 { font-size: 24px; }
 }
 </style></head>
 <body>
-<div class="sheet" id="root"></div>
+<main class="sheet" id="root"></main>
 <script>
 const vscode = acquireVsCodeApi();
 const $ = (s) => document.querySelector(s);
@@ -589,11 +589,11 @@ function render() {
         <h1>《\${esc(d.title)}》<span class="num">\${nf(d.totalWords)} 字 · \${d.chapters.length} 章</span></h1>
         \${d.author ? '<div class="author">' + esc(d.author) + "</div>" : ""}
       </div>
-      <div>
+      <div class="top-actions">
         \${d.hasVersion ? '<button class="btn quiet" data-a="timeline">看时间线</button>' : ""}
+        <button class="btn quiet" data-a="close">关闭书房</button>
       </div>
     </div>
-    <div class="rule"></div>
 
     \${d.resume ? \`<div class="resume">
       <div><div class="greet">\${d.resume.recent ? "上次打开" : "下一章待写"}</div>
@@ -667,8 +667,8 @@ function renderWelcome(d) {
         <div class="greet">\${esc(d.greet)}</div>
         <h1>NovelPad</h1>
       </div>
+      <button class="btn quiet" data-a="close">关闭书房</button>
     </div>
-    <div class="rule"></div>
     <div class="empty" style="padding:40px 20px">
       <b>还没有打开作品</b><br>
       选一个文件夹开始写，或者建一个新的。

@@ -4,10 +4,11 @@
 > [PLAN.md](./PLAN.md)、[PLAN-UI.md](./PLAN-UI.md)、[PLAN-VERSIONING.md](./PLAN-VERSIONING.md)、
 > [DESIGN.md](./DESIGN.md)。
 >
-> 快照时间：**2026-11-30（+08:00）**
-> 代码基线：`main@cf993ce`（本地领先 `origin/main` 12 个提交；工作区另有未提交改动）
+> 快照时间：**2026-12-03（+08:00）**
+> 代码基线：`main@75071af`（工作区包含本次补丁与既有未提交改动）
 > 本期范围：**Windows MVP**（linux / macos 暂停）
 > 2026-12-01 更新：桌面壳首屏配色已修改，验证见 §6.4。
+> 2026-12-03 更新：已合入 `novelpad-c860211.patch`。core 与扩展构建、扩展类型检查、相关用例和 VS Code 1.85.0 壳补丁重放通过。最新 Windows 壳整包构建及首启验收待 CI。
 >
 > 相关文档：[HANDOFF](./HANDOFF.md)（**先读这个**）、[INDEX](./INDEX.md)（文档入口）、
 > [LESSONS](./LESSONS.md)（踩坑记录）
@@ -66,8 +67,8 @@ examples/      demo-novel + cannian（真实 OC 语料）
 
 贡献点规模（`packages/extension/package.json`）：
 
-- **55** 条命令
-- **5** 个视图：章节 / 设定 / 图谱 / 批注 / 支线
+- **63** 条命令
+- **7** 个视图：书房 / 章节 / 设定 / 图谱 / 批注 / 支线 / Copilot
 - **42** 个 `configurationDefaults`
 - **29** 个 `novelpad.*` 设置
 - **7** 组快捷键
@@ -88,7 +89,7 @@ shell/scripts/check-*.mjs / verify-*.mjs            静态守卫
 
 ## 3. 已交付能力
 
-2026-12-02 已产出 `dist/NovelPad-Demo-2026-12-02.vsix`。用隔离 Windows 壳走通示例作品新建第四章、编辑保存、退出重启、从书房恢复，以及 TXT 和 Word 导出。两个导出文件都核对了刚保存的正文。正式 Windows 底座仍在下载，最终 ZIP 待组装和体检。
+2026-12-02 已产出 `dist/NovelPad-Demo-Windows-x64-2026-12-02-with-sample.zip`。GitHub Actions 正式 Windows 包已核对官方 SHA-256，再加入示例作品和试用说明。最终 ZIP 通过完整性检查，并用隔离 Windows 配置走通新建第四章、编辑保存、退出重启、从书房恢复和 TXT / Word 导出。
 
 扩展详情图标已换成与桌面壳同款的摊开书。已检查 VSIX 实际包含 128×128 PNG。
 
@@ -199,6 +200,10 @@ gulp 之前应用、checksums 在编译之后计算，不会有这个提示（�
 
 守卫：`verify-chat-html.mjs`（webview 脚本语法 + 消息协议对齐）；`check-themes`
 13/13；`chat-rules.test.ts` 17 例（围栏提取 + frontmatter 避让）。
+
+#### 3.2.2 侧栏设定问答（2026-12-03 手工应用补丁）
+
+新增 `novelpad.copilot.chat` 侧栏视图和「打开 Novel Copilot 聊天」命令。问答使用当前作品的设定检索结果，每次请求携带最近 4 轮对话。侧栏在内存中保留本次会话的完整对话，换作品或点清空时重置，关闭视图或点停止时中止当前请求。
 
 ### 3.3 RAG 与决策
 

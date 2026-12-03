@@ -1,0 +1,17 @@
+diff --git a/src/vs/workbench/api/browser/viewsExtensionPoint.ts b/src/vs/workbench/api/browser/viewsExtensionPoint.ts
+index b50d4ee..81cd5bd 100644
+--- a/src/vs/workbench/api/browser/viewsExtensionPoint.ts
++++ b/src/vs/workbench/api/browser/viewsExtensionPoint.ts
+@@ -414,7 +414,11 @@ class ViewsExtensionHandler implements IWorkbenchContribution {
+ 			const icon = themeIcon || resources.joinPath(extension.extensionLocation, descriptor.icon);
+ 			const id = `workbench.view.extension.${descriptor.id}`;
+ 			const title = descriptor.title || id;
+-			const viewContainer = this.registerCustomViewContainer(id, title, icon, order++, extension.identifier, location);
++			// NovelPad 的聊天放进辅助侧栏。普通扩展继续使用其声明的位置。
++			const containerLocation = descriptor.id === 'novelpad-copilot' && ExtensionIdentifier.equals(extension.identifier, 'novelpad.novelpad')
++				? ViewContainerLocation.AuxiliaryBar
++				: location;
++			const viewContainer = this.registerCustomViewContainer(id, title, icon, order++, extension.identifier, containerLocation);
+ 
+ 			// Move those views that belongs to this container
+ 			if (existingViewContainers.length) {

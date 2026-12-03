@@ -1,0 +1,73 @@
+diff --git a/src/vs/workbench/browser/layout.ts b/src/vs/workbench/browser/layout.ts
+index 960dfa2..f634249 100644
+--- a/src/vs/workbench/browser/layout.ts
++++ b/src/vs/workbench/browser/layout.ts
+@@ -4,4 +4,5 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
++import { isNovelPadStudioEditor } from 'vs/workbench/common/novelpadStudioEditor';
+ import { isCodeViewContainer } from 'vs/platform/novelpad/common/writingInterface';
+ import { Disposable, DisposableStore } from 'vs/base/common/lifecycle';
+@@ -1572,8 +1573,8 @@ export abstract class Layout extends Disposable implements IWorkbenchLayoutServi
+ 		const isCenteredLayoutAutoResizing = this.configurationService.getValue('workbench.editor.centeredLayoutAutoResize');
+ 		if (
+-			isCenteredLayoutAutoResizing &&
+-			(this.editorGroupService.mainPart.groups.length > 1 || isEditorComplex)
++			isNovelPadStudioEditor(activeMainEditor) ||
++			(isCenteredLayoutAutoResizing && (this.editorGroupService.mainPart.groups.length > 1 || isEditorComplex))
+ 		) {
+-			active = false; // disable centered layout for complex editors or when there is more than one group
++			active = false;
+ 		}
+ 
+diff --git a/src/vs/workbench/browser/parts/editor/editorGroupView.ts b/src/vs/workbench/browser/parts/editor/editorGroupView.ts
+index 0cc8da3..e160fb9 100644
+--- a/src/vs/workbench/browser/parts/editor/editorGroupView.ts
++++ b/src/vs/workbench/browser/parts/editor/editorGroupView.ts
+@@ -4,4 +4,5 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
++import { isNovelPadStudioEditor } from 'vs/workbench/common/novelpadStudioEditor';
+ import 'vs/css!./media/editorgroupview';
+ import { EditorGroupModel, IEditorOpenOptions, IGroupModelChangeEvent, ISerializedEditorGroupModel, isGroupEditorCloseEvent, isGroupEditorOpenEvent, isSerializedEditorGroupModel } from 'vs/workbench/common/editor/editorGroupModel';
+@@ -217,4 +218,10 @@ export class EditorGroupView extends Themable implements IEditorGroupView {
+ 			this.editorPane = this._register(this.scopedInstantiationService.createInstance(EditorPanes, this.element, this.editorContainer, this));
+ 			this._onDidChange.input = this.editorPane.onDidChangeSizeConstraints;
++			this._register(this.onDidActiveEditorChange(() => {
++				const hideTitle = isNovelPadStudioEditor(this.activeEditor);
++				if (hideTitle !== (this.titleContainer.style.display === 'none')) {
++					this.relayout();
++				}
++			}));
+ 
+ 			// Track Focus
+@@ -800,5 +807,5 @@ export class EditorGroupView extends Themable implements IEditorGroupView {
+ 
+ 	get titleHeight(): IEditorGroupTitleHeight {
+-		return this.titleControl.getHeight();
++		return isNovelPadStudioEditor(this.activeEditor) ? { total: 0, offset: 0 } : this.titleControl.getHeight();
+ 	}
+ 
+@@ -2003,8 +2010,10 @@ export class EditorGroupView extends Themable implements IEditorGroupView {
+ 
+ 		// Layout the title control first to receive the size it occupies
+-		const titleControlSize = this.titleControl.layout({
++		const isStudio = isNovelPadStudioEditor(this.activeEditor);
++		this.titleContainer.style.display = isStudio ? 'none' : '';
++		const titleHeight = isStudio ? 0 : this.titleControl.layout({
+ 			container: new Dimension(width, height),
+ 			available: new Dimension(width, height - this.editorPane.minimumHeight)
+-		});
++		}).height;
+ 
+ 		// Update progress bar location
+@@ -2012,7 +2021,7 @@ export class EditorGroupView extends Themable implements IEditorGroupView {
+ 
+ 		// Pass the container width and remaining height to the editor layout
+-		const editorHeight = Math.max(0, height - titleControlSize.height);
++		const editorHeight = Math.max(0, height - titleHeight);
+ 		this.editorContainer.style.height = `${editorHeight}px`;
+-		this.editorPane.layout({ width, height: editorHeight, top: top + titleControlSize.height, left });
++		this.editorPane.layout({ width, height: editorHeight, top: top + titleHeight, left });
+ 	}
+ 

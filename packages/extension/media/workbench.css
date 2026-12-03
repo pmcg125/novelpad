@@ -90,6 +90,15 @@
 }
 
 /* ------------------------------------------------------------
+   顶部菜单：用文本字号和圆角区分菜单与下方章节标签。
+   ------------------------------------------------------------ */
+
+:is(.novelpad) .monaco-workbench .menubar .menubar-menu-button {
+  font-size: 13px;
+  border-radius: 4px;
+}
+
+/* ------------------------------------------------------------
    2. 活动栏（#1）
    48px 不动。图标 22px、选中态左侧 2px 青条、底部留白。
    上游：.monaco-workbench .activitybar > .content > .composite-bar
@@ -133,10 +142,10 @@
    ------------------------------------------------------------ */
 
 :is(.novelpad) .monaco-workbench .part.sidebar > .title > .title-label h2 {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.12em;
-  color: var(--vscode-sideBarSectionHeader-foreground, var(--vscode-descriptionForeground));
+  letter-spacing: 0.06em;
+  color: var(--vscode-sideBarTitle-foreground, var(--vscode-foreground));
 }
 
 :is(.novelpad) .monaco-workbench .part.sidebar .title-actions .action-label {
@@ -156,11 +165,6 @@
   margin-bottom: 4px;
 }
 
-/* 树视图行：行高与内边距，中文不挤在一起 */
-:is(.novelpad) .monaco-workbench .customview-tree .monaco-list .monaco-list-row {
-  line-height: 1.6;
-}
-
 :is(.novelpad) .monaco-workbench .customview-tree .monaco-list-row .custom-view-tree-node-item {
   padding-left: 2px;
 }
@@ -172,7 +176,8 @@
 
 /* ------------------------------------------------------------
    4. 标签页（#4）
-   去圆角去阴影，激活页签顶部 2px 青线，未激活降低不透明度。
+   激活页签接续稿纸底色，顶部 2px 青线标出当前位置。
+   未激活页签由主题提供前景色，保留文字与关闭按钮的可读性。
    上游：.monaco-workbench .part.editor > .content .editor-group-container
         > .title .tabs-container > .tab
    ------------------------------------------------------------ */
@@ -182,32 +187,9 @@
   box-shadow: none;
 }
 
-:is(.novelpad)
-  .monaco-workbench
-  .part.editor
-  > .content
-  .editor-group-container
-  > .title
-  .tabs-container
-  > .tab:not(.active):not(.dragged-over) {
-  opacity: 0.72;
-  transition: opacity 120ms ease-out;
-}
-
-:is(.novelpad)
-  .monaco-workbench
-  .part.editor
-  > .content
-  .editor-group-container
-  > .title
-  .tabs-container
-  > .tab:not(.active):hover {
-  opacity: 1;
-}
-
 /* 激活页签顶部青线：用上游现成的 border 容器，不自己画 */
 :is(.novelpad)
-  .monaco-workbench
+  .monaco-workbench:not(.hc-black, .hc-light)
   .part.editor
   > .content
   .editor-group-container
@@ -305,6 +287,10 @@
   line-height: 26px;
 }
 
+:is(.novelpad) .quick-input-widget .monaco-inputbox > .ibwrapper > input.input {
+  padding-block: 1px;
+}
+
 /* 命令面板内的分组标题也收一下字距 */
 :is(.novelpad) .quick-input-list .quick-input-list-separator {
   font-size: 11px;
@@ -338,7 +324,11 @@
   --novelpad-hairline: 1px solid var(--vscode-contrastBorder, transparent);
 }
 
-/* 高对比度下不要我们的左侧青条与顶部青线，上游对比色更重要 */
+/* 高对比度主题保留上游的活动栏与列表选中提示 */
 :is(.novelpad) :is(.hc-black, .hc-light) .activitybar .action-item.checked::before {
   display: none;
+}
+
+:is(.novelpad) :is(.hc-black, .hc-light) .customview-tree .monaco-list .monaco-list-row.selected {
+  box-shadow: none;
 }
