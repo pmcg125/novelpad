@@ -8,9 +8,9 @@
 > 交付分支：`codex/startup-theme-build`（基于 `d8edbc7` 的写作界面打磨提交）
 > 本期范围：**Windows MVP**（linux / macos 暂停）
 > 2026-12-01 更新：桌面壳首屏配色已修改，验证见 §6.4。
-> 2026-12-03 更新：已合入 `novelpad-c860211.patch`。core 与扩展构建、扩展类型检查、相关用例和 VS Code 1.85.0 壳补丁重放通过。最新 Windows 壳整包构建及首启验收待 CI。
+> 2026-12-03 更新：已合入 `novelpad-c860211.patch`。core 与扩展构建、扩展类型检查、相关用例和 VS Code 1.85.0 壳补丁重放通过。
 > 写作界面：书房把续写放在首屏，按作品和章节恢复光标与可见首行。Markdown 正文根据窗口宽度折行，宽屏下连续中文实测每行 40 字。隔离的 Windows 试用壳装入新扩展后，已验证跨重启续写、Copilot 原文预览及回到原光标。宣纸与夜墨的输入提示、键盘焦点和按钮悬停对比度已提高。
-> 构建提速：Windows 试用构建沿用 VS Code 1.85.0 的完整编译与打包，只跳过源码符号改名。试用壳和正式壳的缓存键分开；重复的依赖下载也有独立 Yarn 缓存。耗时和产物以 GitHub Actions 的实际运行结果为准。
+> 构建提速：Windows 试用构建沿用 VS Code 1.85.0 的完整编译与打包，只跳过源码符号改名。提交 `0fb48bc` 的 [CI 47134714544](https://github.com/pmcg125/novelpad/actions/runs/47134714544) 冷构建通过，整次运行 14 分 40 秒，Windows job 14 分 05 秒，Gulp 5 分 23 秒。新版整包的真机首启验收和产物体检均通过，试用壳与 Yarn 下载缓存已保存。
 >
 > 相关文档：[HANDOFF](./HANDOFF.md)（**先读这个**）、[INDEX](./INDEX.md)（文档入口）、
 > [LESSONS](./LESSONS.md)（踩坑记录）
