@@ -30,6 +30,7 @@ import path from "node:path";
 import os from "node:os";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { hasChineseLocaleTemplate } from "./lib/shell-defaults.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, "verify-shell-defaults.mjs");
@@ -232,6 +233,11 @@ const patchedWb = FILE.wbClean
   .replace('ThemeSettingDefaults["COLOR_THEME_DARK"] = "Default Dark Modern";', 'ThemeSettingDefaults["COLOR_THEME_DARK"] = "夜墨 · NovelPad Ink";')
   .replace('ThemeSettingDefaults["COLOR_THEME_LIGHT"] = "Default Light Modern";', 'ThemeSettingDefaults["COLOR_THEME_LIGHT"] = "宣纸 · NovelPad Paper";');
 
+const previewWb = patchedWb
+  .replaceAll("$9kb", "WORKSPACE_TRUST_ENABLED")
+  .replace("workspaceTrust_2.WORKSPACE_TRUST_ENABLED", "workspaceTrust_1.WORKSPACE_TRUST_ENABLED")
+  .replace("      default: false,", "      // 源码注释（可能也会写到 default: true）\n      default: false,");
+
 const cases = [];
 
 /* ---------- 1. 干净基线：必须红，且逐项点名 ---------- */
@@ -253,6 +259,27 @@ const cases = [];
   const r = run(app);
   cases.push({ name: "三项都打对 → 绿", ok: r.code === 0, out: r.out });
 }
+{
+  const app = makeApp({ main: patchedMainCorrect, wb: previewWb });
+  const r = run(app);
+  cases.push({ name: "保留导出名及配置注释的试用包 → 绿", ok: r.code === 0, out: r.out });
+}
+{
+  const wb = patchedWb.replaceAll("$9kb", "$0kb").replace("      default: false,", "      default: !1,");
+  const r = run(makeApp({ main: patchedMainCorrect, wb }));
+  cases.push({ name: "正式包的混淆导出名和 !1 → 绿", ok: r.code === 0, out: r.out });
+}
+{
+  const locale = '"locale": "zh-cn"';
+  const escaped = JSON.stringify(locale);
+  const doublyEscaped = locale.replaceAll('"', '\\\\"');
+  cases.push({
+    name: "首启动与静态判据均识别 locale 转义形态",
+    ok: [locale, escaped, doublyEscaped].every(hasChineseLocaleTemplate) &&
+      !hasChineseLocaleTemplate(locale.replace("zh-cn", "en")),
+    out: [locale, escaped, doublyEscaped].join("\n"),
+  });
+}
 
 /* ---------- 3. 逐项改回坏值，必须重新红 ---------- */
 {
@@ -261,9 +288,24 @@ const cases = [];
   cases.push({ name: "只缺 locale + bootstrap → 红", ok: r.code !== 0 && hasFail(r.out, "argv.json 默认 locale"), out: r.out });
 }
 {
-  const app = makeApp({ main: patchedMainCorrect, wb: FILE.wbClean });
-  const r = run(app);
-  cases.push({ name: "只把信任改回 true → 红", ok: r.code !== 0 && hasFail(r.out, "工作区信任默认关闭"), out: r.out });
+  for (const [kind, good, enabled] of [["正式包", patchedWb, "!0"], ["试用包", previewWb, "true"]]) {
+    const wb = good.replace("      default: false,", "      default: " + enabled + ",");
+    const r = run(makeApp({ main: patchedMainCorrect, wb }));
+    cases.push({
+      name: kind + "只把信任改回开启 → 红",
+      ok: r.code !== 0 && fails(r.out) === 1 && hasFail(r.out, "工作区信任默认关闭") && r.out.includes("（开启）"),
+      out: r.out,
+    });
+  }
+}
+{
+  const wb = previewWb.replace("      default: false,", "").replace("      default: true,", "      default: false,");
+  const r = run(makeApp({ main: patchedMainCorrect, wb }));
+  cases.push({
+    name: "信任默认值缺失但相邻配置为 false → 红并指出缺失",
+    ok: r.code !== 0 && fails(r.out) === 1 && hasFail(r.out, "工作区信任默认关闭") && r.out.includes("找不到布尔默认值"),
+    out: r.out,
+  });
 }
 
 /* ---------- 4. bootstrap 时序错（晚于 argvConfig）：必须红 ---------- */

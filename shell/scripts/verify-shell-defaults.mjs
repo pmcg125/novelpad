@@ -29,6 +29,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { hasChineseLocaleTemplate, workspaceTrustDefault } from "./lib/shell-defaults.mjs";
 
 const appDir = process.argv[2];
 if (!appDir) {
@@ -55,34 +56,8 @@ const wb = path.join(appDir, "out", "vs", "workbench", "workbench.desktop.main.j
 const wbSrc = fs.existsSync(wb) ? fs.readFileSync(wb, "utf8") : "";
 
 /* ---------- 1. 信任机制默认关闭 ---------- */
-// 产物里这个配置键是以常量形式引用的：
-//   [workspaceTrust_2.$9kb]: { type: 'boolean', default: true, ... }
-// 而 $9kb = 'security.workspace.trust.enabled'。所以要先找到常量名，
-// 再用「[模块.常量]: { ... default: X ... }」这种结构定位。
-// 直接搜键名字符串是错的：它只出现在常量定义处，离 default 有 1000 多公里。
-const trustConst = /exports\.\$(\w+)\s*=\s*'security\.workspace\.trust\.enabled'/.exec(wbSrc);
-let trustOff = false;
-let trustDetail = "找不到 security.workspace.trust.enabled 的常量定义";
-if (trustConst) {
-  const name = `$${trustConst[1]}`;
-  // 用法形如 [workspaceTrust_2.$9kb]: {
-  const useRe = new RegExp(`\\[\\w+\\.\\${name.replace("$", "$")}\\]\\s*:\\s*\\{`, "g");
-  const use = useRe.exec(wbSrc);
-  if (use) {
-    const block = wbSrc.slice(use.index, use.index + 600);
-    const m = /default\s*:\s*(!0|!1|true|false)/.exec(block);
-    if (m) {
-      const raw = m[1];
-      trustOff = raw === "false" || raw === "!1";
-      trustDetail = `default 解析为 ${raw}（${trustOff ? "关闭" : "开启"}）`;
-    } else {
-      trustDetail = "配置块里找不到 default";
-    }
-  } else {
-    trustDetail = `找不到 ${name} 的配置用法`;
-  }
-}
-check("工作区信任默认关闭", trustOff, trustDetail);
+const trust = workspaceTrustDefault(wbSrc);
+check("工作区信任默认关闭", trust.off, trust.detail);
 
 /* ---------- 2. argv.json 默认 locale ---------- */
 // 这一行在不同层面有三种形态，判据必须全都认：
@@ -92,12 +67,7 @@ check("工作区信任默认关闭", trustOff, trustDetail);
 //
 // 第一版只认第三种，结果在真实产物上永远红——而它之前没被跑到，
 // 所以这个漏洞一直没暴露，是判据自检（合成夹具用第二种形态）抓出来的。
-const hasLocale =
-  /"locale"\s*:\s*"zh-cn"/.test(main) || // 成品 JSON 形态
-  /\\"locale\\"\s*:\s*\\"zh-cn\\"/.test(main) || // 编译产物：内层引号被转义
-  /'\\t"locale": "zh-cn"/.test(main) || // 源码：单引号字符串
-  /["']locale['"]\s*:\s*["']zh-cn["']/.test(main); // 兜底
-check("argv.json 默认 locale = zh-cn", hasLocale, "out/main.js 的默认模板里没有 locale");
+check("argv.json 默认 locale = zh-cn", hasChineseLocaleTemplate(main), "out/main.js 的默认模板里没有 locale");
 
 /* ---------- 3. 平台级默认颜色主题 ---------- */
 //

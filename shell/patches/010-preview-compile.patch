@@ -1,0 +1,11 @@
+diff --git a/build/gulpfile.compile.js b/build/gulpfile.compile.js
+index c4947e7..58dfd48 100644
+--- a/build/gulpfile.compile.js
++++ b/build/gulpfile.compile.js
+@@ -24,4 +24,4 @@ function makeCompileBuildTask(disableMangle) {
+-// Full compile, including nls and inline sources in sourcemaps, mangling, minification, for build
+-const compileBuildTask = task.define('compile-build', makeCompileBuildTask(false));
++// Full compile with NLS and inline sources in sourcemaps. Preview builds can skip mangling.
++const compileBuildTask = task.define('compile-build', makeCompileBuildTask(process.env.NOVELPAD_SKIP_CORE_MANGLE === '1'));
+ gulp.task(compileBuildTask);
+ exports.compileBuildTask = compileBuildTask;

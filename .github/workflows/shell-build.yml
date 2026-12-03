@@ -1,7 +1,7 @@
 name: Shell Build
 
 # 构建定制 VS Code 壳：上游源码 → overlay + patches → gulp 构建 → 塞入扩展 → 产物
-# 首次构建约 40~60 分钟/平台。只在 shell/ 或扩展变动、手动触发、打 tag 时运行。
+# 壳或扩展变动时运行，也支持手动触发和打 tag。
 
 # 一次壳构建要占三个平台的 runner 近一小时。往 main 连着 push 时，
 # 旧运行产出的是过期提交，留着只是占坑，所以让后到的取代先到的。
@@ -112,6 +112,7 @@ jobs:
         with:
           name: novelpad-vsix
           path: novelpad.vsix
+          compression-level: 0
           retention-days: 7
 
   shell:
@@ -122,6 +123,7 @@ jobs:
     env:
       # 上游 1.85 用 yarn 1；它会向上找到本仓库根的 packageManager: pnpm 并拒绝执行
       SKIP_YARN_COREPACK_CHECK: "1"
+      NOVELPAD_COMPILE_MODE: ${{ github.ref == 'refs/heads/codex/startup-theme-build' && matrix.name == 'windows' && needs.prepare.outputs.tag == '1.85.0' && 'preview' || 'full' }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
@@ -141,12 +143,13 @@ jobs:
         if: matrix.name == 'windows' && needs.prepare.outputs.gulp == 'true'
         shell: bash
         env:
-          SHELL_INPUTS: ${{ hashFiles('shell/overlay/**', 'shell/patches/**', 'shell/scripts/apply.mjs', 'shell/scripts/gen-icons.mjs', 'packages/extension/themes/*.json', 'packages/theme/scripts/**', '.github/workflows/shell-build.yml') }}
+          SHELL_INPUTS: ${{ hashFiles('shell/overlay/**', 'shell/patches/**', 'shell/scripts/apply.mjs', 'shell/scripts/gen-icons.mjs', 'packages/extension/themes/*.json') }}
           GULP_TARGET: ${{ matrix.gulp }}
           RUNNER_IMAGE: ${{ matrix.os }}
         run: |
           upstream_sha=$(git -C upstream rev-parse HEAD)
-          echo "key=np-shell-v1-$RUNNER_IMAGE-$GULP_TARGET-$upstream_sha-$SHELL_INPUTS" >> "$GITHUB_OUTPUT"
+          # 改变上游编译命令或环境的语义时更新键版本。打包、验收和上传仍会逐次执行。
+          echo "key=np-shell-v2-$RUNNER_IMAGE-$GULP_TARGET-$NOVELPAD_COMPILE_MODE-$upstream_sha-$SHELL_INPUTS" >> "$GITHUB_OUTPUT"
 
       - name: 恢复 Windows 壳缓存
         id: shell-cache
@@ -158,7 +161,7 @@ jobs:
 
       - name: 使用已验收的 Windows 壳
         if: matrix.name == 'windows' && needs.prepare.outputs.gulp == 'true' && steps.shell-cache.outputs.cache-hit == 'true'
-        run: node -e "require('node:fs').cpSync(process.argv[1], process.argv[2], { recursive:true })" ".shell-cache/${{ matrix.out }}" "${{ matrix.out }}"
+        run: node -e "require('node:fs').renameSync(process.argv[1], process.argv[2])" ".shell-cache/${{ matrix.out }}" "${{ matrix.out }}"
 
       - name: 应用 overlay 与 patches
         if: needs.prepare.outputs.gulp == 'true' && steps.shell-cache.outputs.cache-hit != 'true'
@@ -206,6 +209,16 @@ jobs:
         if: needs.prepare.outputs.gulp == 'true' && steps.shell-cache.outputs.cache-hit != 'true'
         with: { python-version: "3.11" }
 
+      # setup-node 在仓库根探测 yarn，与本仓库的 pnpm packageManager 冲突。
+      # 直接缓存 Yarn 下载目录，安装仍通过上游 lockfile 和原生模块脚本。
+      - name: 恢复上游 Yarn 下载缓存
+        id: yarn-cache
+        if: matrix.name == 'windows' && needs.prepare.outputs.gulp == 'true' && steps.shell-cache.outputs.cache-hit != 'true' && steps.pm.outputs.cache == 'yarn'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/novelpad-upstream-yarn
+          key: np-upstream-yarn-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('upstream/**/yarn.lock') }}
+
       - name: 安装依赖
         if: needs.prepare.outputs.gulp == 'true' && steps.shell-cache.outputs.cache-hit != 'true'
         working-directory: upstream
@@ -213,9 +226,18 @@ jobs:
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+          YARN_CACHE_FOLDER: ${{ runner.temp }}/novelpad-upstream-yarn
         run: |
           npm i -g node-gyp@10
           ${{ steps.pm.outputs.install }}
+
+      - name: 保存上游 Yarn 下载缓存
+        if: steps.yarn-cache.outputs.cache-primary-key != '' && steps.yarn-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/novelpad-upstream-yarn
+          key: ${{ steps.yarn-cache.outputs.cache-primary-key }}
 
       - name: 构建（gulp ${{ matrix.gulp }}）
         if: needs.prepare.outputs.gulp == 'true' && steps.shell-cache.outputs.cache-hit != 'true'
@@ -223,6 +245,8 @@ jobs:
         shell: bash
         env:
           BUILD_SOURCEVERSION: ""
+          # 试用分支保留编译、NLS、打包和真机验收，只略过 TypeScript 符号改名。
+          NOVELPAD_SKIP_CORE_MANGLE: ${{ env.NOVELPAD_COMPILE_MODE == 'preview' && '1' || '0' }}
         run: npx gulp ${{ matrix.gulp }}
 
       # 保留未嵌入扩展的副本，通过首启动及 ZIP 体检后再发布缓存。
@@ -340,6 +364,7 @@ jobs:
         with:
           name: NovelPad-${{ matrix.name }}
           path: NovelPad-*
+          compression-level: 0
           retention-days: 30
 
       - name: 保存已验收的 Windows 壳缓存

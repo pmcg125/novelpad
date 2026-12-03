@@ -96,19 +96,19 @@ check(
   "真实编译仅在未命中缓存时执行，首启动验证覆盖缓存命中",
   ["name: 安装依赖", "run: npx gulp", "name: 应用 overlay 与 patches", "id: pm", "uses: actions/setup-python@"]
     .every((marker) => stepCondition(marker) === `${fullBuild} && ${cacheMiss}`) &&
-    stepCondition("uses: actions/cache/restore@") === windowsBuild &&
+    stepCondition("id: shell-cache") === windowsBuild &&
     stepCondition("name: 使用已验收的 Windows 壳") === `${windowsBuild} && steps.shell-cache.outputs.cache-hit == 'true'` &&
     stepCondition("name: 暂存原生 Windows 壳") === `${windowsBuild} && ${cacheMiss}` &&
-    stepCondition("uses: actions/cache/save@") === `${windowsBuild} && ${cacheMiss}` &&
+    stepCondition("name: 保存已验收的 Windows 壳缓存") === `${windowsBuild} && ${cacheMiss}` &&
     stepCondition("name: 造占位产物") === "needs.prepare.outputs.gulp == 'false'" &&
     stepCondition("name: 首启动验收（真机）") === windowsBuild &&
     gates.every((g) => !/gulpBuild\s*[!=]/.test(g)),
   JSON.stringify(gates.filter((g) => /gulp/i.test(g))),
 );
 
-const restoreAt = text.indexOf("uses: actions/cache/restore@");
+const restoreAt = text.indexOf("name: 恢复 Windows 壳缓存");
 const compileAt = text.indexOf("run: npx gulp");
-const saveAt = text.indexOf("uses: actions/cache/save@");
+const saveAt = text.indexOf("name: 保存已验收的 Windows 壳缓存");
 const embedAt = text.indexOf("run: node shell/scripts/embed-extension.mjs");
 const stageAt = text.indexOf("name: 暂存原生 Windows 壳");
 const verifyAt = text.indexOf("run: node shell/scripts/verify-artifact.mjs");
@@ -116,6 +116,23 @@ check(
   "缓存先于编译恢复，原生壳副本通过产物体检后才保存",
   restoreAt >= 0 && restoreAt < compileAt && compileAt < stageAt && stageAt < embedAt && embedAt < verifyAt && verifyAt < saveAt &&
     !/^\s*restore-keys:/m.test(text.slice(restoreAt, compileAt)),
+);
+
+const yarnRestoreAt = text.indexOf("name: 恢复上游 Yarn 下载缓存");
+const installAt = text.indexOf("name: 安装依赖");
+const yarnSaveAt = text.indexOf("name: 保存上游 Yarn 下载缓存");
+check(
+  "Yarn 缓存仅覆盖真实 Windows 构建的冷安装，依赖安装成功后才保存",
+  yarnRestoreAt >= 0 && yarnRestoreAt < installAt && installAt < yarnSaveAt && yarnSaveAt < compileAt &&
+    stepCondition("id: yarn-cache") === `${windowsBuild} && ${cacheMiss} && steps.pm.outputs.cache == 'yarn'` &&
+    stepCondition("name: 保存上游 Yarn 下载缓存") === "steps.yarn-cache.outputs.cache-primary-key != '' && steps.yarn-cache.outputs.cache-hit != 'true'",
+);
+
+check(
+  "试用精简编译限于指定版本与构建分支，壳缓存分开保存",
+  text.includes("github.ref == 'refs/heads/codex/startup-theme-build' && matrix.name == 'windows' && needs.prepare.outputs.tag == '1.85.0' && 'preview' || 'full'") &&
+    text.includes("$GULP_TARGET-$NOVELPAD_COMPILE_MODE-$upstream_sha") &&
+    text.includes("NOVELPAD_SKIP_CORE_MANGLE: ${{ env.NOVELPAD_COMPILE_MODE == 'preview' && '1' || '0' }}"),
 );
 
 /* ---------- 3. 用真实 bash 跑七种组合 ---------- */

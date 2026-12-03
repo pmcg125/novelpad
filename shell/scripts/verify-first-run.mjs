@@ -38,6 +38,7 @@ import os from "node:os";
 import http from "node:http";
 import { execFileSync, spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
+import { hasChineseLocaleTemplate, workspaceTrustDefault } from "./lib/shell-defaults.mjs";
 
 /* ============================================================
  * 参数
@@ -80,19 +81,11 @@ if (!fs.existsSync(exe)) {
 }
 
 const mainSrc = fs.readFileSync(outMain, "utf8");
-// locale 在编译产物里是内层转义形态（"\\t\\"locale\\": \\"zh-cn\\","）
-// 有的构建可能保留单引号形态，两种都认
 const hasBootstrap = mainSrc.includes("ensureNovelPadBootstrapSync") || mainSrc.includes("ensureNovelPadLanguagePacksSync");
-const hasLocaleTpl = /\\\\"locale\\\\":\s*\\\\"zh-cn\\\\"/.test(mainSrc) || mainSrc.includes('"locale": "zh-cn"');
-let trustOff = true;
-if (fs.existsSync(wbPath)) {
-  const wbSrc = fs.readFileSync(wbPath, "utf8");
-  // 找到配置块再看 default，不能只搜字符串（键名和 default 可能隔很远）
-  const trustUse = /\[workspaceTrust_2\.\$9kb\]:\s*\{\s*type:\s*'boolean',\s*\n\s*default:\s*(false|true|!0|!1),/.exec(wbSrc);
-  if (trustUse) trustOff = trustUse[1] === "false" || trustUse[1] === "!1";
-}
+const hasLocaleTpl = hasChineseLocaleTemplate(mainSrc);
+const trust = workspaceTrustDefault(fs.existsSync(wbPath) ? fs.readFileSync(wbPath, "utf8") : "");
 
-log(`产物静态检查：bootstrap=${hasBootstrap} locale模板=${hasLocaleTpl} 信任关闭=${trustOff}`);
+log(`产物静态检查：bootstrap=${hasBootstrap} locale模板=${hasLocaleTpl} 信任关闭=${trust.off}（${trust.detail}）`);
 if (expectLocale && (!hasBootstrap || !hasLocaleTpl)) {
   console.error("产物里没有首启动补丁，运行验证没有意义（问题在构建阶段）");
   process.exit(4);
@@ -325,6 +318,7 @@ if (expectLocale) {
 }
 
 checks.push(
+  ["工作区信任默认关闭（产物）", trust.off, trust.detail],
   ["无信任对话框", info?.hasTrustText === false],
   ["无受限模式横幅", info?.hasRestricted === false],
   ["主题生效（非默认深色）", /novelpad-novelpad-themes/i.test(info?.workbenchClass ?? ""), info?.editorBg ?? ""],
