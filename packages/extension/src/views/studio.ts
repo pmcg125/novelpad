@@ -16,8 +16,9 @@ import fs from "node:fs";
 import { groupByDay, loadIndex } from "@novelpad/core";
 import type { ProjectStore } from "../store";
 import {
+  type ChapterPosition,
   draftChapters,
-  greeting,
+  nextChapterPosition,
   overdueForeshadows,
   progress,
   todayDelta,
@@ -28,20 +29,67 @@ const PANEL_TITLE = "书房";
 /** 记忆最近打开过的作品，最多 6 个 */
 const RECENT_KEY = "novelpad.recentProjects";
 const RECENT_MAX = 6;
+const POSITION_WRITE_DELAY_MS = 500;
+
+let pendingPosition: { state: vscode.Memento; key: string; position: ChapterPosition } | undefined;
+let positionWriteTimer: NodeJS.Timeout | undefined;
 
 function recentChapterKey(root: string): string {
   return `novelpad.recentChapter:${root}`;
 }
 
+function chapterPositionKey(root: string, relativePath: string): string {
+  return `novelpad.chapterPosition:${JSON.stringify([root, relativePath])}`;
+}
+
+function chapterForEditor(store: ProjectStore, editor: vscode.TextEditor | undefined) {
+  const uri = editor?.document.uri;
+  if (uri?.scheme !== "file") return;
+  return store.project?.chapters.find((chapter) => samePath(chapter.path, uri.fsPath));
+}
+
 export function recordStudioChapter(context: vscode.ExtensionContext, store: ProjectStore, editor = vscode.window.activeTextEditor): void {
   const root = store.root?.fsPath;
-  const uri = editor?.document.uri;
-  if (!root || uri?.scheme !== "file") return;
-  const chapter = store.project?.chapters.find((c) => samePath(c.path, uri.fsPath));
-  if (!chapter) return;
+  const chapter = chapterForEditor(store, editor);
+  if (!root || !chapter) return;
   const key = recentChapterKey(root);
   if (context.workspaceState.get(key) !== chapter.relativePath) {
     void context.workspaceState.update(key, chapter.relativePath);
+  }
+}
+
+function readStudioPosition(state: vscode.Memento, key: string): ChapterPosition | undefined {
+  return pendingPosition?.key === key ? pendingPosition.position : state.get<ChapterPosition>(key);
+}
+
+export function rememberStudioPosition(context: vscode.ExtensionContext, store: ProjectStore, editor: vscode.TextEditor, scrolled = false): void {
+  if (editor !== vscode.window.activeTextEditor) return;
+  const root = store.root?.fsPath;
+  const chapter = chapterForEditor(store, editor);
+  if (!root || !chapter) return;
+
+  const key = chapterPositionKey(root, chapter.relativePath);
+  const state = context.workspaceState;
+  const previous = readStudioPosition(state, key);
+  const position = nextChapterPosition(previous, editor.selection.active, editor.visibleRanges, scrolled);
+  if (!position) return;
+
+  if (pendingPosition && pendingPosition.key !== key) void flushStudioPosition();
+  if (positionWriteTimer) clearTimeout(positionWriteTimer);
+  pendingPosition = { state, key, position };
+  positionWriteTimer = setTimeout(() => void flushStudioPosition(), POSITION_WRITE_DELAY_MS);
+}
+
+export async function flushStudioPosition(): Promise<void> {
+  if (positionWriteTimer) clearTimeout(positionWriteTimer);
+  positionWriteTimer = undefined;
+  const pending = pendingPosition;
+  pendingPosition = undefined;
+  if (!pending) return;
+  try {
+    await pending.state.update(pending.key, pending.position);
+  } catch (error) {
+    console.warn("NovelPad 保存续写位置失败", error);
   }
 }
 
@@ -135,8 +183,6 @@ interface StudioData {
   todayDone: boolean;
   todayRatio: number;
   todayRemaining: number;
-  /** 问候语按作者本地时间算，凌晨不说「早上好」 */
-  greet: string;
   week: { day: string; delta: number }[];
   overdue: { id: string; note?: string; due: number; chapter: string }[];
   /** 还没定稿的章节，服务端已按顺序排好 */
@@ -145,7 +191,7 @@ interface StudioData {
   hasVersion: boolean;
   /** 今日目标，来自设置 */
   dailyTarget: number;
-  resume?: { title: string; path: string; volume?: string; recent: boolean };
+  resume?: { title: string; path: string; volume?: string; recent: boolean; words: number; target?: number; hasPosition: boolean };
 }
 
 async function collect(context: vscode.ExtensionContext, store: ProjectStore): Promise<StudioData> {
@@ -165,7 +211,6 @@ async function collect(context: vscode.ExtensionContext, store: ProjectStore): P
       todayDone: false,
       todayRatio: 0,
       todayRemaining: dailyTarget,
-      greet: greeting(),
       week: [],
       overdue: [],
       drafts: [],
@@ -235,7 +280,15 @@ async function collect(context: vscode.ExtensionContext, store: ProjectStore): P
 
   return {
     title: project.config.title,
-    resume: resume && { title: resume.frontmatter.title, path: resume.relativePath, volume: resume.frontmatter.volume, recent: !!last },
+    resume: resume && {
+      title: resume.frontmatter.title,
+      path: resume.relativePath,
+      volume: resume.frontmatter.volume,
+      recent: !!last,
+      words: resume.wordCount,
+      target: resume.frontmatter.targetWords,
+      hasPosition: Boolean(readStudioPosition(context.workspaceState, chapterPositionKey(root, resume.relativePath))),
+    },
     hasProject: true,
     author: project.config.author,
     chapters,
@@ -244,7 +297,6 @@ async function collect(context: vscode.ExtensionContext, store: ProjectStore): P
     todayDone: p.done,
     todayRatio: p.ratio,
     todayRemaining: p.remaining,
-    greet: greeting(),
     week,
     overdue,
     drafts,
@@ -331,6 +383,27 @@ async function onMessage(
       return;
     }
 
+    case "resumeChapter": {
+      const root = store.root?.fsPath;
+      const chapter = store.project?.chapters.find((item) => item.relativePath === msg.path);
+      if (!root || !chapter) return;
+      const saved = readStudioPosition(context.workspaceState, chapterPositionKey(root, chapter.relativePath));
+      await vscode.commands.executeCommand("novelpad.openChapter", chapter);
+      const editor = vscode.window.activeTextEditor;
+      if (!saved || !editor || store.root?.fsPath !== root || chapterForEditor(store, editor)?.relativePath !== chapter.relativePath) return;
+
+      // 文件可以在应用关闭期间被修改。让文档把旧行、列限制在新的文档范围内。
+      const caret = editor.document.validatePosition(new vscode.Position(saved.line, saved.character));
+      editor.selection = new vscode.Selection(caret, caret);
+      if (saved.topLine !== undefined && saved.topLine <= caret.line) {
+        const top = new vscode.Position(saved.topLine, 0);
+        editor.revealRange(new vscode.Range(top, top), vscode.TextEditorRevealType.AtTop);
+      } else {
+        editor.revealRange(editor.selection, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+      }
+      return;
+    }
+
     case "openRecent": {
       const p = typeof msg.path === "string" ? msg.path : "";
       if (!p) return;
@@ -410,12 +483,21 @@ body {
 .sheet { max-width: 1120px; margin: 0 auto; padding: clamp(28px, 5vw, 56px) clamp(22px, 5vw, 64px) 56px; }
 
 /* ---------- 页头 ---------- */
-.top { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 12px 24px; margin-bottom: 36px; }
+.top { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 12px 24px; margin-bottom: 24px; }
 .top-actions { display: flex; align-items: center; gap: 6px; }
-.top .greet { font-size: 12px; color: var(--muted); letter-spacing: .1em; }
-.top h1 { font-family: var(--serif); font-size: 30px; font-weight: 600; letter-spacing: .02em; margin-top: 6px; line-height: 1.3; }
-.top h1 .num { font-size: 15px; color: var(--muted); font-family: var(--vscode-font-family); margin-left: 10px; letter-spacing: 0; }
-.top .author { font-size: 12px; color: var(--muted); margin-top: 6px; }
+.top h1 { font-family: var(--serif); font-size: 30px; font-weight: 600; letter-spacing: .02em; line-height: 1.3; overflow-wrap: anywhere; }
+.top .meta { font-size: 12px; color: var(--muted); margin-top: 6px; }
+
+.resume {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: 14px 24px; padding: clamp(16px, 3vw, 24px); margin-bottom: 28px;
+  border: 1px solid var(--border); border-inline-start: 3px solid var(--accent);
+  border-radius: 6px; background: var(--panel);
+}
+.resume h2 { font-family: var(--serif); font-size: 22px; line-height: 1.35; overflow-wrap: anywhere; }
+.resume .meta { color: var(--muted); font-size: 12px; line-height: 1.5; margin-top: 6px; }
+.resume .btn.primary { font-size: 13px; padding: 10px 18px; }
+.resume .acts { margin-top: 0; }
 
 /* ---------- 上半：进度环 + 本周曲线 ---------- */
 .duo { display: grid; grid-template-columns: 220px 1fr; gap: 28px; margin-bottom: 36px; align-items: start; }
@@ -439,7 +521,7 @@ body.dark .top h1 { font-weight: 650; }
 .sec { margin-bottom: 34px; }
 .sec > .h { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
 .sec > .h .t { font-size: 12px; color: var(--muted); letter-spacing: .1em; text-transform: uppercase; }
-.sec > .h .c { font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.sec > .h .c { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .sec > .h .more { margin-left: auto; font-size: 11.5px; color: var(--muted); cursor: pointer; background: none; border: 0; font-family: inherit; }
 .sec > .h .more:hover { color: var(--accent); }
 
@@ -473,24 +555,18 @@ body.dark .top h1 { font-weight: 650; }
   width: 100%; text-align: left; font-family: inherit; color: inherit;
 }
 .row:hover { background: var(--hover); }
-.row .idx { font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; width: 26px; flex: none; }
+.row .idx { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; width: 26px; flex: none; }
 .row .ttl { font-family: var(--serif); font-size: 14.5px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.row .vol { font-size: 11px; color: var(--faint); flex: none; }
+.row .vol { font-size: 11px; color: var(--muted); flex: none; }
 .row .wc { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
 .row .tag { font-size: 10.5px; padding: 1px 7px; border-radius: 9px; flex: none; }
 .row .tag.draft { color: var(--muted); border: 1px solid var(--border); }
-.resume { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 24px; padding: 16px 20px; margin: 16px 0 24px; border: 1px solid var(--border); border-inline-start: 3px solid var(--accent); border-radius: 8px; }
-.resume strong { display: inline-block; margin-top: 4px; overflow-wrap: anywhere; }
 .row .tag.warn { color: var(--warn); border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); }
 .row .note { font-size: 11.5px; color: var(--muted); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* 伏笔的左侧竖线用警示色：它是「欠着读者的债」 */
 .row.debt { position: relative; padding-left: 14px; }
 .row.debt::before { content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 2px; border-radius: 2px; background: color-mix(in srgb, var(--warn) 65%, transparent); }
-
-/* ---------- 空态 ---------- */
-.empty { text-align: center; padding: 26px 20px; color: var(--muted); font-size: 12.5px; line-height: 2; }
-.empty b { color: var(--fg); font-weight: 500; }
 
 /* ---------- 底部动作 ---------- */
 .acts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
@@ -499,13 +575,11 @@ body.dark .top h1 { font-weight: 650; }
   border: 1px solid var(--border); background: var(--input); color: var(--fg); cursor: pointer;
 }
 .btn:hover { border-color: var(--accent); }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--vscode-button-foreground, #fff); }
-.btn.primary:hover { filter: brightness(1.08); }
+.btn.primary { background: var(--vscode-button-background); border-color: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+.btn.primary:hover { background: var(--vscode-button-hoverBackground); }
 .btn.quiet { border-color: transparent; background: none; color: var(--muted); }
 .btn.quiet:hover { color: var(--fg); }
-
-/* 一段手写体的题记，纯装饰但让页面不像仪表盘 */
-.epigraph { font-family: var(--serif); font-size: 13px; color: var(--faint); line-height: 1.9; margin-top: 40px; text-align: center; }
+button:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; }
 
 @media (max-width: 620px) {
   .duo { grid-template-columns: 1fr; }
@@ -585,9 +659,8 @@ function render() {
   $("#root").innerHTML = \`
     <div class="top">
       <div>
-        <div class="greet">\${esc(d.greet)}</div>
-        <h1>《\${esc(d.title)}》<span class="num">\${nf(d.totalWords)} 字 · \${d.chapters.length} 章</span></h1>
-        \${d.author ? '<div class="author">' + esc(d.author) + "</div>" : ""}
+        <h1>《\${esc(d.title)}》</h1>
+        <div class="meta">\${d.author ? esc(d.author) + " · " : ""}\${nf(d.totalWords)} 字 · \${d.chapters.length} 章</div>
       </div>
       <div class="top-actions">
         \${d.hasVersion ? '<button class="btn quiet" data-a="timeline">看时间线</button>' : ""}
@@ -595,11 +668,16 @@ function render() {
       </div>
     </div>
 
-    \${d.resume ? \`<div class="resume">
-      <div><div class="greet">\${d.resume.recent ? "上次打开" : "下一章待写"}</div>
-        <strong>\${esc(d.resume.title)}</strong>\${d.resume.volume ? ' <span class="author">· ' + esc(d.resume.volume) + '</span>' : ''}</div>
-      <button class="btn" data-chapter="\${esc(d.resume.path)}">\${d.resume.recent ? "继续写作" : "打开章节"}</button>
-    </div>\` : ''}
+    \${d.resume ? \`<section class="resume" aria-labelledby="resume-title">
+      <div>
+        <h2 id="resume-title">\${esc(d.resume.title)}</h2>
+        <p class="meta">\${d.resume.volume ? esc(d.resume.volume) + " · " : ""}本章 \${nf(d.resume.words)}\${d.resume.target ? " / " + nf(d.resume.target) : ""} 字\${d.resume.hasPosition ? " · 已记住上次写作位置" : ""}</p>
+      </div>
+      <button class="btn primary" data-chapter="\${esc(d.resume.path)}">\${d.resume.recent ? "继续写作" : "打开待写章节"}</button>
+    </section>\` : \`<section class="resume" aria-labelledby="resume-title">
+      <h2 id="resume-title">\${d.chapters.length ? "所有章节已定稿" : "还没有章节"}</h2>
+      <button class="btn primary" data-a="newChapter">\${d.chapters.length ? "写新一章" : "开始写第一章"}</button>
+    </section>\`}
 
     <div class="duo">
       <div class="ring">
@@ -633,9 +711,8 @@ function render() {
       </div>
     </div>\` : ""}
 
-    <div class="sec">
+    \${d.drafts.length ? \`<div class="sec">
       <div class="h"><span class="t">未完成</span><span class="c">\${d.drafts.length} 章</span></div>
-      \${d.chapters.length ? \`
       <div class="rows">
         \${d.drafts.slice(0, 8).map((c) => \`
           <button class="row" data-order="\${c.order}">
@@ -645,17 +722,16 @@ function render() {
             <span class="wc">\${nf(c.words)}\${c.target ? " / " + nf(c.target) : ""}</span>
             <span class="tag \${c.status === "draft" ? "draft" : ""}">\${c.status === "draft" ? "初稿" : "修改中"}</span>
           </button>\`).join("")}
-      </div>\` : '<div class="empty">还没有章节。<b>新建第一章</b>，从这里开始。</div>'}
-    </div>
+      </div>
+    </div>\` : ""}
 
-    <div class="actions">
-      <button class="btn primary" data-a="newChapter">写新一章</button>
+    <div class="acts">
+      \${d.resume ? '<button class="btn quiet" data-a="newChapter">写新一章</button>' : ""}
       \${d.hasVersion ? '<button class="btn quiet" data-a="stats">字数明细</button>' : ""}
       <button class="btn quiet" data-a="graph">看人物关系</button>
       <button class="btn quiet" data-a="host">云端备份</button>
       <button class="btn quiet" data-a="settings">设置</button>
     </div>
-    <div class="epigraph">每天写一点，故事就会自己往前走。</div>
   \`;
   bind();
 }
@@ -664,19 +740,17 @@ function renderWelcome(d) {
   $("#root").innerHTML = \`
     <div class="top">
       <div>
-        <div class="greet">\${esc(d.greet)}</div>
         <h1>NovelPad</h1>
       </div>
       <button class="btn quiet" data-a="close">关闭书房</button>
     </div>
-    <div class="empty" style="padding:40px 20px">
-      <b>还没有打开作品</b><br>
-      选一个文件夹开始写，或者建一个新的。
-    </div>
-    <div class="acts" style="justify-content:center">
-      <button class="btn primary" data-a="newProject">新建作品</button>
-      <button class="btn" data-a="openFolder">打开文件夹</button>
-    </div>
+    <section class="resume" aria-labelledby="resume-title">
+      <h2 id="resume-title">还没有打开作品</h2>
+      <div class="acts">
+        <button class="btn primary" data-a="newProject">新建作品</button>
+        <button class="btn" data-a="openFolder">打开作品</button>
+      </div>
+    </section>
     \${d.recent.length ? \`
     <div class="sec" style="margin-top:46px">
       <div class="h"><span class="t">最近</span></div>
@@ -691,14 +765,13 @@ function renderWelcome(d) {
           </button>\`).join("")}
       </div>
     </div>\` : ""}
-    <div class="epigraph">把设定当代码管，把稿子当作品写。</div>
   \`;
   bind();
 }
 
 function bind() {
   document.querySelectorAll("[data-chapter]").forEach((el) => {
-    el.onclick = () => vscode.postMessage({ type: "openChapter", path: el.dataset.chapter });
+    el.onclick = () => vscode.postMessage({ type: "resumeChapter", path: el.dataset.chapter });
   });
   document.querySelectorAll("[data-a]").forEach((el) => {
     el.onclick = () => vscode.postMessage({ type: el.dataset.a });

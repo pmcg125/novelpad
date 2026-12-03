@@ -157,16 +157,24 @@ export function draftChapters(chapters: readonly Chapter[]): DraftChapter[] {
     }));
 }
 
-/* ============================================================
- * 问候
- * ============================================================ */
+export interface ChapterPosition {
+  line: number;
+  character: number;
+  topLine?: number;
+}
 
-/** 凌晨还在写的人不该被说「早上好」 */
-export function greeting(now: Date = new Date()): string {
-  const h = now.getHours();
-  if (h < 5) return "夜深了";
-  if (h < 11) return "早上好";
-  if (h < 14) return "中午好";
-  if (h < 18) return "下午好";
-  return "晚上好";
+/** 光标移动时保存落点；滚动时只更新包含这个落点的视口。 */
+export function nextChapterPosition(
+  previous: ChapterPosition | undefined,
+  { line, character }: Omit<ChapterPosition, "topLine">,
+  ranges: readonly { start: { line: number }; end: { line: number } }[],
+  scrolled: boolean,
+): ChapterPosition | undefined {
+  const sameCaret = previous?.line === line && previous.character === character;
+  const caretVisible = ranges.some((range) => line >= range.start.line && line <= range.end.line);
+  // 打开文件时也会收到滚动事件，不能把旧落点覆盖成新编辑器的初始光标。
+  if (scrolled && (!sameCaret || !caretVisible)) return;
+  const topLine = caretVisible ? ranges[0]?.start.line : sameCaret ? previous.topLine : undefined;
+  if (sameCaret && previous.topLine === topLine) return;
+  return { line, character, topLine };
 }

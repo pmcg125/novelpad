@@ -19,7 +19,7 @@ const PAPER = {
   bgHover: "#EAE4D6", bgActive: "#E3E9DC", bgInput: "#FBF8F0", border: "#E1DACA",
   fgText: "#2B2825", fgUi: "#3A3630", fgMuted: "#6B645C", fgFaint: "#948C80",
   fgDisabled: "#8E877F",
-  accent: "#2F7D6B", accentFg: "#FFFFFF", accentSoft: "#E3E9DC",
+  accent: "#2F7D6B", accentFg: "#FFFFFF", accentHover: "#296F5F", accentSoft: "#E3E9DC",
   warning: "#B7791F", error: "#C5283D", success: "#3C8C5A", info: "#3A6EA5",
 };
 const INK = {
@@ -27,7 +27,7 @@ const INK = {
   bgHover: "#24231F", bgActive: "#242923", bgInput: "#26241F", border: "#2C2A26",
   fgText: "#DAD3C6", fgUi: "#CFC8BA", fgMuted: "#9A938A", fgFaint: "#6E685E",
   fgDisabled: "#7E7770",
-  accent: "#5CB8A6", accentFg: "#10201B", accentSoft: "#1F2D28",
+  accent: "#5CB8A6", accentFg: "#10201B", accentHover: "#4EA895", accentSoft: "#1F2D28",
   warning: "#D9A04A", error: "#E5586B", success: "#5DBA82", info: "#7AA9DA",
 };
 
@@ -116,7 +116,7 @@ function workbenchColors(t) {
     "input.background": t.bgInput,
     "input.foreground": t.fgText,
     "input.border": t.border,
-    "input.placeholderForeground": t.fgFaint,
+    "input.placeholderForeground": t.fgMuted,
     "inputOption.activeBorder": t.accent,
     "inputOption.activeBackground": t.accentSoft,
     "inputValidation.errorBackground": t.error + "26",
@@ -130,7 +130,7 @@ function workbenchColors(t) {
     "dropdown.border": t.border,
     "button.background": t.accent,
     "button.foreground": t.accentFg,
-    "button.hoverBackground": t.accent + "DD",
+    "button.hoverBackground": t.accentHover,
     "button.secondaryBackground": t.bgActive,
     "button.secondaryForeground": t.fgUi,
     "button.secondaryHoverBackground": t.bgHover,
@@ -182,7 +182,7 @@ function workbenchColors(t) {
     "welcomePage.tileBorder": t.border,
     "welcomePage.buttonBackground": t.accent,
     "welcomePage.buttonForeground": t.accentFg,
-    "welcomePage.buttonHoverBackground": t.accent + "DD",
+    "welcomePage.buttonHoverBackground": t.accentHover,
     "welcomePage.link.foreground": t.info,
     "settings.headerForeground": t.fgText,
     "settings.modifiedItemIndicator": t.accent,
@@ -227,9 +227,8 @@ function workbenchColors(t) {
     // 引用块：底色与左竖线，预览里 `> 引文` 用的就是这两个
     "textBlockQuote.background": t.bgSidebar,
     "textBlockQuote.border": t.accent + "66",
-    // 焦点描边。上游 light 默认同样是蓝色系；写作界面里到处是
-    // 输入框和列表项，焦点色不统一会一眼看出不是同一个主题。
-    focusBorder: t.accent + "99",
+    // 实色描边在宣纸输入框和选中行上仍能清楚显示键盘焦点。
+    focusBorder: t.accent,
     // 高对比分隔线。我们的主题不靠它活着（多数用法带 fallback），
     // 但 workbench.css 有一处裸用，缺色会退化成 currentColor 的重线。
     contrastBorder: t.border,

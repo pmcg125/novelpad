@@ -8,9 +8,26 @@ import type { ProjectStore } from "../store";
 import type { CopilotConfig } from "./config";
 import { CopilotPrompt, setLastReasoning } from "./continue";
 
-/** 从作品里检索与问题相关的事实 */
-export function collectFacts(project: NonNullable<ProjectStore["project"]>, question: string, max = 12): string[] {
-  const facts: string[] = [];
+export interface QuestionSource {
+  label: string;
+  relativePath: string;
+  anchor?: string;
+}
+
+export interface QuestionFact {
+  text: string;
+  sources: QuestionSource[];
+}
+
+function chapterSource(chapter: Chapter, anchor?: string): QuestionSource {
+  const { order, title } = chapter.frontmatter;
+  return { label: `第 ${order} 章 · ${title}`, relativePath: chapter.relativePath, anchor };
+}
+
+/** 从作品里检索与问题相关的事实和对应文件。 */
+export function collectQuestionFacts(project: NonNullable<ProjectStore["project"]>, question: string, max = 12): QuestionFact[] {
+  const facts: QuestionFact[] = [];
+  const add = (text: string, ...sources: QuestionSource[]) => facts.push({ text, sources });
   const idx = new Map<string, (typeof project.entities)[number]>();
   for (const e of project.entities) {
     idx.set(e.name, e);
@@ -24,8 +41,11 @@ export function collectFacts(project: NonNullable<ProjectStore["project"]>, ques
     const e = idx.get(name)!;
     if (seen.has(e.id)) continue;
     seen.add(e.id);
-    facts.push(entityFact(e));
-    for (const r of e.relations ?? []) facts.push(`${e.name} 与 ${r.target}：${r.type}${r.note ? `（${r.note}）` : ""}${r.source === "ai" && !r.confirmed ? "（AI 抽取，待确认）" : ""}`);
+    const source = { label: e.name, relativePath: e.relativePath };
+    add(entityFact(e), { ...source, anchor: e.summary?.split(/\r?\n/, 1)[0] });
+    for (const r of e.relations ?? []) {
+      add(`${e.name} 与 ${r.target}：${r.type}${r.note ? `（${r.note}）` : ""}${r.source === "ai" && !r.confirmed ? "（AI 抽取，待确认）" : ""}`, { ...source, anchor: r.target });
+    }
   }
 
   // 2. 问题涉及伏笔
@@ -33,7 +53,9 @@ export function collectFacts(project: NonNullable<ProjectStore["project"]>, ques
     const all = collectForeshadows(project.chapters);
     for (const [id, f] of all) {
       const note = f.declaredIn.frontmatter.foreshadows?.find((x) => x.id === id)?.note;
-      facts.push(`伏笔「${id}」${note ? `（${note}）` : ""}：第 ${f.declaredIn.frontmatter.order} 章埋下${f.due ? `，应第 ${f.due} 章前回收` : ""}${f.resolvedIn ? `，已在第 ${f.resolvedIn.frontmatter.order} 章回收` : "，尚未回收"}`);
+      const sources = [chapterSource(f.declaredIn, id)];
+      if (f.resolvedIn && f.resolvedIn !== f.declaredIn) sources.push(chapterSource(f.resolvedIn, id));
+      add(`伏笔「${id}」${note ? `（${note}）` : ""}：第 ${f.declaredIn.frontmatter.order} 章埋下${f.due ? `，应第 ${f.due} 章前回收` : ""}${f.resolvedIn ? `，已在第 ${f.resolvedIn.frontmatter.order} 章回收` : "，尚未回收"}`, ...sources);
     }
   }
 
@@ -43,10 +65,13 @@ export function collectFacts(project: NonNullable<ProjectStore["project"]>, ques
     : [];
   for (const name of mentioned.slice(0, 3)) {
     const e = idx.get(name)!;
-    const first = chapterHits.find((c) => c.content.includes(name) || c.frontmatter.characters?.includes(e.name));
-    if (first) facts.push(`${name} 首次出现在第 ${first.frontmatter.order} 章「${first.frontmatter.title}」`);
-    const count = chapterHits.filter((c) => c.content.includes(name) || c.frontmatter.characters?.includes(e.name)).length;
-    if (count) facts.push(`${name} 共出场 ${count} 章`);
+    const chapters = chapterHits.filter((c) => c.content.includes(name) || c.frontmatter.characters?.includes(e.name));
+    const first = chapters[0];
+    const source = (chapter: Chapter) => chapterSource(chapter, chapter.content.includes(name) ? name : e.name);
+    if (first) {
+      add(`${name} 首次出现在第 ${first.frontmatter.order} 章「${first.frontmatter.title}」`, source(first));
+      add(`${name} 共出场 ${chapters.length} 章`, ...chapters.slice(0, 3).map(source));
+    }
   }
 
   // 4. 问题提到章节号 → 该章 frontmatter 摘要
@@ -54,19 +79,21 @@ export function collectFacts(project: NonNullable<ProjectStore["project"]>, ques
   if (chMatch) {
     const n = parseInt(chMatch[1]!, 10);
     const ch = project.chapters.find((c) => c.frontmatter.order === n);
-    if (ch) facts.push(chapterFact(ch));
+    if (ch) add(chapterFact(ch), chapterSource(ch));
   }
 
   // 5. 问题涉及「视角」→ 当前 pov
   if (/视角/.test(question)) {
-    const povs = new Map<string, number[]>();
+    const povs = new Map<string, Chapter[]>();
     for (const c of project.chapters) {
       const p = c.frontmatter.pov;
       if (!p) continue;
       if (!povs.has(p)) povs.set(p, []);
-      povs.get(p)!.push(c.frontmatter.order);
+      povs.get(p)!.push(c);
     }
-    for (const [p, orders] of povs) facts.push(`${p} 担任视角的章节：${orders.join("、")}`);
+    for (const [p, chapters] of povs) {
+      add(`${p} 担任视角的章节：${chapters.map((chapter) => chapter.frontmatter.order).join("、")}`, ...chapters.slice(0, 3).map((chapter) => chapterSource(chapter, "pov:")));
+    }
   }
 
   // 6. 问题涉及状态（知道/在哪/情绪）
@@ -78,12 +105,16 @@ export function collectFacts(project: NonNullable<ProjectStore["project"]>, ques
         if (e.state.emotion) parts.push(`情绪「${e.state.emotion}」`);
         if (e.state.location) parts.push(`位置「${e.state.location}」`);
         if (e.state.knows?.length) parts.push(`已知晓「${e.state.knows.join("、")}」`);
-        facts.push(`${name} 当前状态（第 ${e.state.since ?? "?"} 章）：${parts.join("，") || "无"}`);
+        add(`${name} 当前状态（第 ${e.state.since ?? "?"} 章）：${parts.join("，") || "无"}`, { label: e.name, relativePath: e.relativePath, anchor: "state:" });
       }
     }
   }
 
   return facts.slice(0, max);
+}
+
+export function collectFacts(project: NonNullable<ProjectStore["project"]>, question: string, max = 12): string[] {
+  return collectQuestionFacts(project, question, max).map(({ text }) => text);
 }
 
 function entityFact(e: NonNullable<ProjectStore["project"]>["entities"][number]): string {

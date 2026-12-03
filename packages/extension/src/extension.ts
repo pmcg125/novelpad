@@ -18,7 +18,7 @@ import { registerCopilotChat } from "./copilot/chat-view";
 import { registerRagAndDecision } from "./decision";
 import { openGraph, refreshGraph } from "./views/graph";
 import { openTimeline, openTimelineAIOnly, refreshTimeline } from "./views/timeline";
-import { closeStudio, maybeOpenStudio, openStudio, recordStudioChapter, refreshStudio } from "./views/studio";
+import { closeStudio, flushStudioPosition, maybeOpenStudio, openStudio, recordStudioChapter, refreshStudio, rememberStudioPosition } from "./views/studio";
 import { BranchManager, listMergeableBranches } from "./features/branches";
 import { applyShellTheme } from "./features/shell-theme";
 import { scheduleShellMeasure } from "./features/measure";
@@ -236,9 +236,19 @@ export function activate(context: vscode.ExtensionContext): void {
   // 切回文本编辑器时关闭书房。
   context.subscriptions.push(
     vscode.window.onDidChangeActiveTextEditor((editor) => {
+      void flushStudioPosition();
       if (!editor) return;
       recordStudioChapter(context, store, editor);
       closeStudio();
+    }),
+    vscode.window.onDidChangeTextEditorSelection(({ textEditor, kind }) => {
+      // VS Code 把打开章节后的程序化定位也归为 Command。只记住作者主动放下的光标。
+      if (kind === vscode.TextEditorSelectionChangeKind.Keyboard || kind === vscode.TextEditorSelectionChangeKind.Mouse) {
+        rememberStudioPosition(context, store, textEditor);
+      }
+    }),
+    vscode.window.onDidChangeTextEditorVisibleRanges(({ textEditor }) => {
+      rememberStudioPosition(context, store, textEditor, true);
     }),
   );
 
@@ -291,7 +301,7 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
   );
 
-  // 状态栏：当前章节字数 / 全书字数
+  // 写作时常驻本章字数，全书字数可在悬停和统计里查看。
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   status.name = "NovelPad 字数";
   status.command = "novelpad.stats";
@@ -306,7 +316,7 @@ export function activate(context: vscode.ExtensionContext): void {
     const total = store.project.chapters.reduce((s, c) => s + c.wordCount, 0);
     const doc = vscode.window.activeTextEditor?.document;
     const ch = doc ? store.project.chapters.find((c) => c.path === doc.uri.fsPath) : undefined;
-    status.text = ch ? `$(book) ${ch.wordCount.toLocaleString()} / ${total.toLocaleString()} 字` : `$(book) ${total.toLocaleString()} 字`;
+    status.text = ch ? `$(book) 本章 ${ch.wordCount.toLocaleString()} 字` : `$(book) 全书 ${total.toLocaleString()} 字`;
     status.tooltip = ch
       ? `${ch.frontmatter.title} · ${chapterStatusLabel(ch.frontmatter.status)}\n本章 ${ch.wordCount.toLocaleString()} 字 · 全书 ${total.toLocaleString()} 字\n点击查看字数明细`
       : `《${store.project.config.title}》共 ${total.toLocaleString()} 字\n点击查看字数明细`;
@@ -351,8 +361,8 @@ export function activate(context: vscode.ExtensionContext): void {
   });
 }
 
-export function deactivate(): void {
-  /* subscriptions 自动 dispose */
+export function deactivate(): Promise<void> {
+  return flushStudioPosition();
 }
 
 /**

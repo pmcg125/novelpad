@@ -144,6 +144,10 @@ VS Code 的 Markdown 编辑器是等宽代码编辑器，直接用来写小说�
   "editor.glyphMargin": false,
   "editor.cursorSurroundingLines": 6,        // 打字机滚动（专注模式之外也保留）
   "editor.wordWrap": "on",
+  "[markdown]": {
+    "editor.wordWrap": "bounded",
+    "editor.wordWrapColumn": 80
+  },
   "editor.wrappingIndent": "none",
   "editor.quickSuggestions": { "other": false, "comments": false, "strings": false },
   "workbench.startupEditor": "none",

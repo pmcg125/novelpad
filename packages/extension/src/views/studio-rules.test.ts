@@ -8,9 +8,9 @@ import { describe, expect, it } from "vitest";
 import type { Chapter, ChapterFrontmatter } from "@novelpad/core";
 import {
   draftChapters,
-  greeting,
   lastNDays,
   localDayKey,
+  nextChapterPosition,
   overdueForeshadows,
   progress,
   todayDelta,
@@ -229,15 +229,31 @@ describe("draftChapters", () => {
   });
 });
 
-describe("greeting", () => {
-  it("凌晨说的是夜深了，不是早上好", () => {
-    expect(greeting(new Date(2026, 10, 27, 2, 0))).toBe("夜深了");
+describe("nextChapterPosition", () => {
+  const caret = { line: 34, character: 7 };
+  const saved = { ...caret, topLine: 27 };
+  const visible = (start: number, end: number) => [{ start: { line: start }, end: { line: end } }];
+
+  it("记住作者落下的光标及可见首行", () => {
+    expect(nextChapterPosition(undefined, caret, visible(27, 43), false)).toEqual(saved);
+    expect(nextChapterPosition(saved, caret, visible(27, 43), false)).toBeUndefined();
   });
 
-  it("四个时段各自正确", () => {
-    expect(greeting(new Date(2026, 10, 27, 9, 0))).toBe("早上好");
-    expect(greeting(new Date(2026, 10, 27, 12, 0))).toBe("中午好");
-    expect(greeting(new Date(2026, 10, 27, 16, 0))).toBe("下午好");
-    expect(greeting(new Date(2026, 10, 27, 21, 0))).toBe("晚上好");
+  it("滚动时保留作者的光标，只更新仍然包含光标的视口", () => {
+    expect(nextChapterPosition(saved, caret, visible(32, 48), true)).toEqual({ ...caret, topLine: 32 });
+    expect(nextChapterPosition(saved, caret, visible(40, 54), true)).toBeUndefined();
+  });
+
+  it("自动打开章节触发滚动时不创建记录或覆盖已保存的光标", () => {
+    const openingCaret = { line: 2, character: 0 };
+    expect(nextChapterPosition(undefined, openingCaret, visible(0, 9), true)).toBeUndefined();
+    expect(nextChapterPosition(saved, openingCaret, visible(0, 9), true)).toBeUndefined();
+  });
+
+  it("作者移到视口之外时先保存光标，待编辑器滚到新落点再保存视口", () => {
+    const moved = { line: 62, character: 0 };
+    const fresh = nextChapterPosition(saved, moved, visible(27, 43), false);
+    expect(fresh).toEqual({ ...moved, topLine: undefined });
+    expect(nextChapterPosition(fresh, moved, visible(56, 71), true)).toEqual({ ...moved, topLine: 56 });
   });
 });
