@@ -7,6 +7,7 @@ export * from "./rules/index.js";
 export * from "./export/index.js";
 export * from "./llm/index.js";
 export * from "./decision/index.js";
+export * from "./decision/local-provider.js";
 export * from "./embedding/index.js";
 export * from "./graph/index.js";
 export * from "./version/index.js";

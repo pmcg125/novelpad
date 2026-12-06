@@ -132,7 +132,7 @@ function goodFiles({ root = "", brandRoot = false } = {}) {
 }
 
 /** 把条目写成真 zip，再走「读文件 → 校验」的完整链路 */
-function runInspect(files, expectFlat = true) {
+function runInspect(files, expectFlat = true, expectLocalRuntime = false) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "np-art-"));
   const zipPath = path.join(dir, "a.zip");
   fs.writeFileSync(zipPath, makeZip(files));
@@ -142,6 +142,7 @@ function runInspect(files, expectFlat = true) {
   const results = inspectArtifact({
     entries,
     expectFlat,
+    expectLocalRuntime,
     read: (n) => readEntry(buf, byName.get(n)),
   });
   fs.rmSync(dir, { recursive: true, force: true });
@@ -154,8 +155,17 @@ const failedOf = (results) => results.filter((r) => !r.ok).map((r) => r.name);
 
 {
   const { files } = goodFiles();
-  const bad = failedOf(runInspect(files));
+  for (const name of ["llama-server.exe", "llama-server-impl.dll", "ggml-cpu-x64.dll", "LICENSE-llama.cpp", "LICENSE-LLVM-OpenMP"]) {
+    files.push({ name: `resources/app/novelpad-runtime/${name}`, data: "fixture" });
+  }
+  const bad = failedOf(runInspect(files, true, true));
   check("好包（打平）全部判据通过", bad.length === 0, JSON.stringify(bad));
+
+  files.splice(files.findIndex((f) => f.name.endsWith("/llama-server.exe")), 1);
+  files.push({ name: "resources/app/novelpad-runtime/model.GGUF", data: "fixture" });
+  const broken = failedOf(runInspect(files, true, true));
+  check("漏装本地推理引擎时拒绝发布", broken.some((name) => name.includes("llama-server.exe")), JSON.stringify(broken));
+  check("包中混入 GGUF 时拒绝发布", broken.some((name) => name.includes("模型权重")), JSON.stringify(broken));
 }
 
 /* ---------------- 2. 每类坏包都要被抓住 ---------------- */

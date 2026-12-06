@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { loadProject } from "../project.js";
 import { MockEmbedding, OpenAICompatibleEmbedding } from "./provider.js";
 import { VectorIndex, chunkByHeadings, chunkChapter, cosine, hashText, type ChunkMeta } from "./store.js";
@@ -62,6 +62,34 @@ describe("VectorIndex", () => {
     const r4 = await idx.sync(mk(2, (i) => `段落${i}`));
     expect(r4.removed).toBe(1);
     expect(idx.size).toBe(2);
+  });
+
+  it("章节正文未变时复用向量并刷新章名、顺序及标签", async () => {
+    const idx = new VectorIndex(new MockEmbedding(8));
+    const text = "洛兰走进雨中的桥洞。";
+    const base = { kind: "chapter" as const, file: "chapters/001.md", order: 1, title: "旧章名" };
+    await idx.sync(chunkChapter(text, { ...base, characters: ["路人"] }));
+    const updated = { ...base, order: 2, title: "雨中的桥洞", characters: ["洛兰"], locations: ["桥洞"] };
+
+    expect(await idx.sync(chunkChapter(text, updated))).toMatchObject({ added: 0, unchanged: 1, tokens: 0 });
+    expect(await idx.search(text, { filter: (meta) => meta.kind === "chapter" && meta.characters?.includes("路人") === true })).toEqual([]);
+    const [hit] = await idx.search(text, { filter: (meta) => meta.kind === "chapter" && meta.characters?.includes("洛兰") === true });
+    expect(hit?.chunk.meta).toMatchObject(updated);
+  });
+
+  it("检索调用模型的查询专用嵌入，建立索引仍编码原文", async () => {
+    const embedding = new MockEmbedding(8);
+    const embed = vi.fn((texts: string[]) => embedding.embed(texts));
+    const embedQuery = vi.fn((text: string) => embedding.embed([text]));
+    const idx = new VectorIndex({ id: embedding.id, dims: embedding.dims, embed, embedQuery });
+
+    await idx.sync(chunkChapter("洛兰来到桥洞。", { kind: "chapter", file: "a", order: 1, title: "雨夜" }));
+    expect(embed.mock.calls).toEqual([[["洛兰来到桥洞。"]]]);
+    expect(embedQuery).not.toHaveBeenCalled();
+
+    expect(await idx.search("洛兰来到桥洞。")).toHaveLength(1);
+    expect(embedQuery.mock.calls).toEqual([["洛兰来到桥洞。"]]);
+    expect(embed).toHaveBeenCalledTimes(1);
   });
 
   it("save / load 往返，模型不同则重建", async () => {

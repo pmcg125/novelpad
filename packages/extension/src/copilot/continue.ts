@@ -4,7 +4,7 @@
  */
 import * as vscode from "vscode";
 import { assembleContext, continueStory, preContinuation, type AssembledContext, type Chapter } from "@novelpad/core";
-import type { DecisionProvider } from "@novelpad/core";
+import type { Decider } from "@novelpad/core";
 import type { ProjectStore } from "../store";
 import { CopilotConfig } from "./config";
 import { reasoningStatusBar, type ReasoningEntry } from "./reasoning";
@@ -36,7 +36,7 @@ export class ContinuationFeature {
   private running = false;
   /** 外部注入：RAG 与决策 */
   rag: RagManager | undefined;
-  decider: DecisionProvider | undefined;
+  decider: Decider | undefined;
 
   constructor(
     private readonly store: ProjectStore,

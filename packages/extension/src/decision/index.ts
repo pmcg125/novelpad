@@ -5,6 +5,8 @@ import * as vscode from "vscode";
 import { RagManager } from "../rag/manager";
 import { DecisionFeature } from "./feature";
 import { migrateKeyToSecret, promptDashScopeKey } from "../features/dashscope-creds";
+import { LocalModels } from "../local-models/manager";
+import { refreshStudio } from "../views/studio";
 import type { ProjectStore } from "../store";
 import type { ContinuationFeature } from "../copilot/continue";
 
@@ -13,23 +15,24 @@ export function registerRagAndDecision(
   store: ProjectStore,
   continuation: ContinuationFeature,
 ): { rag: RagManager; decision: DecisionFeature } {
-  const rag = new RagManager(store, context.secrets);
-  const decision = new DecisionFeature(store, context.secrets);
+  const localModels = new LocalModels(context);
+  const rag = new RagManager(store, context.secrets, localModels);
+  const decision = new DecisionFeature(store, context.secrets, localModels);
 
-  // SecretStorage 是异步的，先把凭据读进来再接线
-  void (async () => {
+  continuation.rag = rag;
+  continuation.decider = decision.provider();
+  const refreshDecision = async () => {
     await decision.refresh();
-    continuation.rag = rag;
     continuation.decider = decision.provider();
-  })();
+  };
+  void refreshDecision();
 
   // 设置变化时刷新 decider
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration("novelpad.decision") || e.affectsConfiguration("novelpad.rag")) {
-        void decision.refresh().then(() => {
-          continuation.decider = decision.provider();
-        });
+        void refreshDecision();
+        refreshStudio();
       }
     }),
   );
@@ -37,6 +40,14 @@ export function registerRagAndDecision(
   const d: vscode.Disposable[] = [
     rag,
     decision,
+    localModels,
+    localModels.onDidChange(() => {
+      continuation.decider = decision.provider();
+      void rag.ensure();
+      refreshStudio();
+    }),
+    vscode.commands.registerCommand("novelpad.localModels.manage", () => localModels.manage()),
+    vscode.commands.registerCommand("novelpad.localModels.embedding", () => localModels.chooseAndDownload("embedding")),
     // 百炼 Key 存 SecretStorage（不进 settings.json、不被 Settings Sync 带走）
     vscode.commands.registerCommand("novelpad.rag.setApiKey", async () => {
       await promptDashScopeKey(context.secrets);
@@ -51,9 +62,11 @@ export function registerRagAndDecision(
       continuation.decider = decision.provider();
     }),
     vscode.commands.registerCommand("novelpad.rag.rebuild", () => rag.rebuild()),
+    vscode.commands.registerCommand("novelpad.rag.status", () => rag.getStatus()),
     vscode.commands.registerCommand("novelpad.rag.search", async () => {
       const q = await vscode.window.showInputBox({ prompt: "在作品里检索（相似场景 / 设定）", placeHolder: "如：残念对过去的态度" });
       if (!q) return;
+      const projectRoot = store.project?.root;
       const hits = await rag.search(q, { topK: 8 });
       if (!hits.length) return void vscode.window.showInformationMessage("没有命中（索引是否已建立？）");
       const items = hits.map((h) => {
@@ -71,7 +84,7 @@ export function registerRagAndDecision(
       const pick = (await vscode.window.showQuickPick(items as vscode.QuickPickItem[], { title: `检索：${q}`, matchOnDescription: true, matchOnDetail: true })) as Item | undefined;
       if (pick) {
         const root = store.root;
-        if (!root) return;
+        if (!root || store.project?.root !== projectRoot) return;
         const uri = vscode.Uri.joinPath(root, ...pick.meta.file.split("/"));
         const doc = await vscode.workspace.openTextDocument(uri);
         const editor = await vscode.window.showTextDocument(doc);
@@ -92,15 +105,18 @@ export function registerRagAndDecision(
     vscode.commands.registerCommand("novelpad.decision.clear", () => decision.clear()),
     vscode.commands.registerCommand("novelpad.decision.resolve", () => decision.resolveSelection()),
     vscode.commands.registerCommand("novelpad.decision.test", async () => {
-      const decider = decision.provider();
+      const decider = await decision.requestProvider();
       if (!decider) return;
+      const local = decision.usesLocalModel;
       await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "决策模型连接测试" }, async () => {
         try {
           const r = await decider.decide({
             state: "林晚推门进去，听见身后有人落锁。她握住口袋里的折叠刀，没有回头。",
             questions: { tension: { type: "noul", instructions: "这段文字气氛紧张吗？" } },
           });
-          void vscode.window.showInformationMessage(`决策模型 OK · ${r.latencyMs.toFixed(0)}ms · P(紧张)=${(r.answers.tension as { noul: number }).noul.toFixed(2)}`);
+          const tension = (r.answers.tension as { noul: number }).noul;
+          const result = local ? (tension > 0.5 ? "紧张" : tension < 0.5 ? "不紧张" : "不确定") : `P(紧张)=${tension.toFixed(2)}`;
+          void vscode.window.showInformationMessage(`决策模型连接成功 · ${r.latencyMs.toFixed(0)}ms · ${result}`);
         } catch (e) {
           void vscode.window.showErrorMessage(`决策模型失败：${(e as Error).message}`);
         }
@@ -109,10 +125,10 @@ export function registerRagAndDecision(
   ];
   context.subscriptions.push(...d);
 
-  // 索引存在时惰性加载 + 首次打开提示建索引
-  void store.onDidChange(() => {
+  // 作品变化时只读取现有索引。建立和更新由手动命令触发。
+  context.subscriptions.push(store.onDidChange(() => {
     void rag.ensure();
-  });
+  }));
 
   return { rag, decision };
 }

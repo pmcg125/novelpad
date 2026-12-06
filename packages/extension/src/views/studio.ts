@@ -15,6 +15,7 @@ import * as vscode from "vscode";
 import fs from "node:fs";
 import { groupByDay, loadIndex } from "@novelpad/core";
 import type { ProjectStore } from "../store";
+import type { RagIndexStatus } from "../rag/manager";
 import {
   type ChapterPosition,
   draftChapters,
@@ -29,6 +30,7 @@ const PANEL_TITLE = "书房";
 /** 记忆最近打开过的作品，最多 6 个 */
 const RECENT_KEY = "novelpad.recentProjects";
 const RECENT_MAX = 6;
+const QUICK_START_KEY = "novelpad.studio.quickStartOpen";
 const POSITION_WRITE_DELAY_MS = 500;
 
 let pendingPosition: { state: vscode.Memento; key: string; position: ChapterPosition } | undefined;
@@ -175,6 +177,8 @@ function hasVisibleEditor(): boolean {
 interface StudioData {
   title: string;
   hasProject: boolean;
+  guideOpen?: boolean;
+  rag?: RagIndexStatus;
   author?: string;
   chapters: { title: string; order: number; words: number; status: string; target?: number; volume?: string }[];
   totalWords: number;
@@ -290,6 +294,8 @@ async function collect(context: vscode.ExtensionContext, store: ProjectStore): P
       hasPosition: Boolean(readStudioPosition(context.workspaceState, chapterPositionKey(root, resume.relativePath))),
     },
     hasProject: true,
+    guideOpen: context.globalState.get(QUICK_START_KEY, true),
+    rag: await vscode.commands.executeCommand<RagIndexStatus>("novelpad.rag.status"),
     author: project.config.author,
     chapters,
     totalWords,
@@ -309,11 +315,13 @@ async function collect(context: vscode.ExtensionContext, store: ProjectStore): P
 async function pushAll(context: vscode.ExtensionContext, store: ProjectStore): Promise<void> {
   const target = panel;
   if (!target) return;
+  const root = store.root?.toString();
   const data = await collect(context, store);
+  if (panel !== target || store.root?.toString() !== root) return;
   // 每打开一次书房就把最近作品记下来。存绝对路径是为了能真的打开它，
   // 所以同时存 exists——盘符变了/文件夹被挪走时要如实标出来，不能点了没反应。
   await writeRecent(context, data.recent);
-  if (panel === target) void target.webview.postMessage({ type: "data", data, dark: isDark() });
+  if (panel === target && store.root?.toString() === root) void target.webview.postMessage({ type: "data", data, dark: isDark() });
 }
 
 function readRecent(context: vscode.ExtensionContext): StudioData["recent"] {
@@ -366,7 +374,6 @@ async function onMessage(
 
     case "newProject":
       await vscode.commands.executeCommand("novelpad.initProject");
-      await store.refresh();
       await pushAll(context, store);
       return;
 
@@ -422,9 +429,46 @@ async function onMessage(
     }
 
     case "openFolder": {
-      const picked = await vscode.window.showOpenDialog({ canSelectFolders: true, openLabel: "打开作品" });
+      const picked = await vscode.window.showOpenDialog({ canSelectFiles: false, canSelectFolders: true, openLabel: "打开作品" });
       if (!picked?.[0]) return;
       await vscode.commands.executeCommand("vscode.openFolder", picked[0], { forceNewWindow: false });
+      return;
+    }
+
+    case "quickStart":
+      if (typeof msg.open === "boolean") await context.globalState.update(QUICK_START_KEY, msg.open);
+      return;
+
+    case "newCharacter":
+      if (store.project) await vscode.commands.executeCommand("novelpad.newCharacter");
+      return;
+
+    case "exportDocx":
+      if (store.project) await vscode.commands.executeCommand("novelpad.exportDocx");
+      return;
+
+    case "configureIndex":
+      if (store.project) await vscode.commands.executeCommand("novelpad.rag.setApiKey");
+      await pushAll(context, store);
+      return;
+
+    case "downloadIndexModel":
+      if (store.project) await vscode.commands.executeCommand("novelpad.localModels.embedding");
+      await pushAll(context, store);
+      return;
+
+    case "localModels":
+      await vscode.commands.executeCommand("novelpad.localModels.manage");
+      return;
+
+    case "rebuildIndex": {
+      const target = panel;
+      try {
+        if (store.project) await vscode.commands.executeCommand("novelpad.rag.rebuild");
+        await pushAll(context, store);
+      } finally {
+        if (panel === target) void target?.webview.postMessage({ type: "indexActionDone" });
+      }
       return;
     }
 
@@ -498,6 +542,28 @@ body {
 .resume .meta { color: var(--muted); font-size: 12px; line-height: 1.5; margin-top: 6px; }
 .resume .btn.primary { font-size: 13px; padding: 10px 18px; }
 .resume .acts { margin-top: 0; }
+
+.start-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 30px; }
+.start-option, .index-card, .quick-start {
+  padding: 16px 18px; border: 1px solid var(--border); border-radius: 6px;
+}
+.start-option { background: var(--panel); }
+.start-option p, .index-card p, .quick-start p { color: var(--muted); line-height: 1.55; margin-top: 6px; }
+.start-option .btn { margin-top: 14px; }
+.index-card {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: 10px 16px; margin-bottom: 14px;
+}
+.index-card h2, .start-option h2 { font-size: 15px; font-weight: 600; }
+.index-card .index-status { color: var(--fg); margin-top: 4px; }
+.quick-start { margin-bottom: 28px; }
+.quick-start summary { cursor: pointer; width: fit-content; font-weight: 600; }
+.guide-steps {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+  gap: 12px 20px; margin-top: 12px; list-style: none;
+}
+.guide-steps b { display: block; font-weight: 600; }
+.guide-steps .btn { margin-top: 8px; }
 
 /* ---------- 上半：进度环 + 本周曲线 ---------- */
 .duo { display: grid; grid-template-columns: 220px 1fr; gap: 28px; margin-bottom: 36px; align-items: start; }
@@ -579,10 +645,12 @@ body.dark .top h1 { font-weight: 650; }
 .btn.primary:hover { background: var(--vscode-button-hoverBackground); }
 .btn.quiet { border-color: transparent; background: none; color: var(--muted); }
 .btn.quiet:hover { color: var(--fg); }
-button:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; }
+.btn:disabled { cursor: default; opacity: .65; }
+:is(button, summary):focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; }
 
 @media (max-width: 620px) {
   .duo { grid-template-columns: 1fr; }
+  .start-grid { grid-template-columns: 1fr; }
   .top h1 { font-size: 24px; }
 }
 </style></head>
@@ -592,6 +660,7 @@ button:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-off
 const vscode = acquireVsCodeApi();
 const $ = (s) => document.querySelector(s);
 let DATA = null;
+let indexPending = false;
 
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -645,6 +714,27 @@ function curve(week) {
   </svg>\`;
 }
 
+function indexCard(index) {
+  if (!index || index.state === "no-project") return "";
+  const busy = indexPending || index.state === "building";
+  const setup = index.state === "unconfigured";
+  const download = index.state === "needs-download";
+  const local = Boolean(index.modelLabel);
+  const status = busy ? "正在建立索引…" : setup ? "需要配置百炼 API Key"
+    : download ? "等待下载向量模型" : index.state === "ready" ? "已索引 " + nf(index.chunks) + " 个片段" : "尚未建立";
+  const button = busy ? "正在建立…" : setup ? "配置索引服务"
+    : download ? "下载向量模型" : index.state === "ready" ? "更新索引" : "建立索引";
+  const action = setup ? "configureIndex" : download ? "downloadIndexModel" : "rebuildIndex";
+  return \`<section class="index-card" aria-labelledby="rag-index-title">
+    <div>
+      <h2 id="rag-index-title">作品向量索引</h2>
+      <p>查找本书的相关章节和设定。\${local ? "向量计算在本机运行。" : "建立时会将文本片段发送给百炼。"}</p>
+      <p id="rag-index-status" class="index-status" role="status">\${status}\${local ? " · " + esc(index.modelLabel) : ""}</p>
+    </div>
+    <button class="btn" id="rag-index-action" data-a="\${action}" \${busy ? "disabled" : ""}>\${button}</button>
+  </section>\`;
+}
+
 function render() {
   const d = DATA;
   if (!d) return;
@@ -663,6 +753,7 @@ function render() {
         <div class="meta">\${d.author ? esc(d.author) + " · " : ""}\${nf(d.totalWords)} 字 · \${d.chapters.length} 章</div>
       </div>
       <div class="top-actions">
+        <button class="btn quiet" data-a="localModels">本地模型</button>
         \${d.hasVersion ? '<button class="btn quiet" data-a="timeline">看时间线</button>' : ""}
         <button class="btn quiet" data-a="close">关闭书房</button>
       </div>
@@ -678,6 +769,19 @@ function render() {
       <h2 id="resume-title">\${d.chapters.length ? "所有章节已定稿" : "还没有章节"}</h2>
       <button class="btn primary" data-a="newChapter">\${d.chapters.length ? "写新一章" : "开始写第一章"}</button>
     </section>\`}
+
+    \${indexCard(d.rag)}
+
+    <details class="quick-start" id="quick-start" \${d.guideOpen ? "open" : ""}>
+      <summary>快速上手</summary>
+      <ul class="guide-steps">
+        <li><b>写作</b><p>从书房开始第一章。写完保存，下次可以回到上次停留的位置。</p></li>
+        <li><b>记录人物设定</b><p>把名字、别称和关系记在角色卡，正文里可用 [[角色名]] 引用。</p>
+          <button class="btn" data-a="newCharacter">新建角色卡</button></li>
+        <li><b>导出稿件</b><p>把稿件导出成 Word。也可以从命令面板导出纯文本。</p>
+          <button class="btn" data-a="exportDocx" \${d.chapters.length ? "" : "disabled"}>导出 Word</button></li>
+      </ul>
+    </details>
 
     <div class="duo">
       <div class="ring">
@@ -740,17 +844,22 @@ function renderWelcome(d) {
   $("#root").innerHTML = \`
     <div class="top">
       <div>
-        <h1>NovelPad</h1>
+        <h1>开始写作</h1>
       </div>
       <button class="btn quiet" data-a="close">关闭书房</button>
     </div>
-    <section class="resume" aria-labelledby="resume-title">
-      <h2 id="resume-title">还没有打开作品</h2>
-      <div class="acts">
+    <div class="start-grid">
+      <section class="start-option" aria-label="从空白开始">
+        <h2>从空白开始</h2>
+        <p>选一个文件夹，给作品起名字，就能开始写第一章。</p>
         <button class="btn primary" data-a="newProject">新建作品</button>
-        <button class="btn" data-a="openFolder">打开作品</button>
-      </div>
-    </section>
+      </section>
+      <section class="start-option" aria-label="继续已有作品">
+        <h2>继续已有作品</h2>
+        <p>选择原来的 NovelPad 作品文件夹，章节和设定会一起载入。</p>
+        <button class="btn" data-a="openFolder">打开已有作品</button>
+      </section>
+    </div>
     \${d.recent.length ? \`
     <div class="sec" style="margin-top:46px">
       <div class="h"><span class="t">最近</span></div>
@@ -774,8 +883,23 @@ function bind() {
     el.onclick = () => vscode.postMessage({ type: "resumeChapter", path: el.dataset.chapter });
   });
   document.querySelectorAll("[data-a]").forEach((el) => {
-    el.onclick = () => vscode.postMessage({ type: el.dataset.a });
+    el.onclick = () => {
+      if (el.dataset.a === "rebuildIndex") {
+        if (indexPending) return;
+        indexPending = true;
+        el.disabled = true;
+        el.textContent = "正在建立…";
+        $("#rag-index-status").textContent = "正在建立索引…";
+      }
+      vscode.postMessage({ type: el.dataset.a });
+    };
   });
+  const guide = $("#quick-start");
+  if (guide) guide.ontoggle = () => {
+    if (DATA.guideOpen === guide.open) return;
+    DATA.guideOpen = guide.open;
+    vscode.postMessage({ type: "quickStart", open: guide.open });
+  };
   document.querySelectorAll("[data-order]").forEach((el) => {
     el.onclick = () => vscode.postMessage({ type: "openChapter", order: Number(el.dataset.order) });
   });
@@ -786,6 +910,11 @@ function bind() {
 
 window.addEventListener("message", (e) => {
   const msg = e.data;
+  if (msg.type === "indexActionDone") {
+    indexPending = false;
+    render();
+    return;
+  }
   if (msg.type === "data") {
     DATA = msg.data;
     // 深色下水墨标题需要一点字重补偿，否则在近黑的背景上显得发飘

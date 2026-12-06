@@ -16,7 +16,7 @@
  *    发给用户，解压还多一层无谓的嵌套。`--expect-flat` 要求解压根就是应用根。
  *
  * 用法：
- *   node shell/scripts/verify-artifact.mjs <某.zip> [--expect-flat]
+ *   node shell/scripts/verify-artifact.mjs <某.zip> [--expect-flat] [--expect-local-runtime]
  *
  * 退出码非 0 = 这个包不能发。
  * 判据在 lib/artifact.mjs；自检见 verify-artifact-selftest.mjs。
@@ -29,9 +29,10 @@ import { inspectArtifact } from "./lib/artifact.mjs";
 const args = process.argv.slice(2);
 const zipPath = args.find((a) => !a.startsWith("--"));
 const expectFlat = args.includes("--expect-flat");
+const expectLocalRuntime = args.includes("--expect-local-runtime");
 
 if (!zipPath || !fs.existsSync(zipPath)) {
-  console.error("用法: node shell/scripts/verify-artifact.mjs <某.zip> [--expect-flat]");
+  console.error("用法: node shell/scripts/verify-artifact.mjs <某.zip> [--expect-flat] [--expect-local-runtime]");
   process.exit(1);
 }
 
@@ -57,6 +58,7 @@ if (appRoot !== undefined) {
 const results = inspectArtifact({
   entries,
   expectFlat,
+  expectLocalRuntime,
   read: (name) => {
     const e = byName.get(name);
     if (!e) throw new Error(`条目不存在：${name}`);

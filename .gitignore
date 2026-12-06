@@ -20,9 +20,11 @@ coverage/
 .novelpad/index/
 .novelpad/cache/
 
-# 模型缓存（Embedding ONNX）
+# 模型缓存与用户下载的权重
 .models/
 .cache/
+*.gguf
+*.gguf.*.part
 
 # 上游源码（shell 构建时拉取）
 shell/vscode/

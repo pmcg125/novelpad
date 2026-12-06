@@ -172,10 +172,8 @@ export class VectorIndex {
       onProgress?.(Math.min(i + BATCH, toEmbed.length), toEmbed.length);
     }
 
-    const next = new Map<string, Chunk & { vector: number[] }>();
-    for (const c of this.store.chunks) if (keep.has(c.id)) next.set(c.id, c);
-    for (const c of embedded) next.set(c.id, c);
-    const ordered = chunks.map((c) => next.get(c.id)).filter((c): c is Chunk & { vector: number[] } => !!c);
+    for (const c of embedded) existing.set(c.id, c);
+    const ordered = chunks.map((c) => ({ ...c, vector: existing.get(c.id)!.vector }));
     this.store = { model: this.embedder.id, dims: this.store.dims || embedded[0]?.vector.length || 0, chunks: ordered };
     return { added: toEmbed.length, unchanged, removed, tokens, chunks: ordered.length };
   }
@@ -205,7 +203,8 @@ export class VectorIndex {
   ): Promise<SearchHit[]> {
     const { topK = 5, filter, minScore = 0.2, reranker, recallK = Math.max(topK * 4, 20) } = opts;
     if (!this.store.chunks.length) return [];
-    const q = (await this.embedder.embed([query])).vectors[0]!;
+    const result = await (this.embedder.embedQuery ? this.embedder.embedQuery(query) : this.embedder.embed([query]));
+    const q = result.vectors[0]!;
     const scored: SearchHit[] = [];
     for (const c of this.store.chunks) {
       if (filter && !filter(c.meta)) continue;

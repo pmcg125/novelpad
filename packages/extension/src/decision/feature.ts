@@ -9,14 +9,17 @@ import {
   reviewText,
   reviewToDiagnostics,
   type AttributeConflict,
+  type Decider,
 } from "@novelpad/core";
 import type { ProjectStore } from "../store";
 import { decisionCredentials } from "../features/creds-rules";
 import { readDashScopeEnv, type DashScopeEnv } from "../features/dashscope-creds";
 import { resolveEditor } from "../features/active-editor";
+import type { LocalModels } from "../local-models/manager";
 
 export const DECISION_CFG = {
   enabled: "novelpad.decision.enabled",
+  backend: "novelpad.decision.backend",
   workspaceId: "novelpad.decision.workspaceId",
   model: "novelpad.decision.model",
 } as const;
@@ -24,9 +27,6 @@ export const DECISION_CFG = {
 export class DecisionFeature implements vscode.Disposable {
   private readonly collection: vscode.DiagnosticCollection;
   private _provider: DecisionProvider | undefined;
-  /** 建 _provider 时用的凭据，变了就重建（改设置不用重载窗口） */
-  private _providerKey: string | undefined;
-  private _providerWs: string | undefined;
   /**
    * 上一次读到的凭据。SecretStorage 是异步的，而 provider() 被同步调用
    * （continuation.decider 就在等它），所以这里缓存一份，由 refresh()
@@ -34,49 +34,46 @@ export class DecisionFeature implements vscode.Disposable {
    */
   private env: DashScopeEnv = { apiKey: "", workspaceId: "", source: "none" };
 
-  constructor(private readonly store: ProjectStore, private readonly secrets: vscode.SecretStorage) {
+  constructor(
+    private readonly store: ProjectStore,
+    private readonly secrets: vscode.SecretStorage,
+    private readonly localModels: Pick<LocalModels, "decisionProvider" | "chooseAndDownload">,
+  ) {
     this.collection = vscode.languages.createDiagnosticCollection("novelpad-decision");
   }
 
   /** 重新读凭据（激活时、改配置时、设完 Key 后调用） */
   async refresh(): Promise<void> {
     this.env = await readDashScopeEnv(this.secrets);
-    // key/workspace 变了就丢掉旧 provider，下次 provider() 重建
-    if (this._provider && (this._providerKey !== this.env.apiKey || this._providerWs !== this.env.workspaceId)) {
-      this._provider = undefined;
-    }
+    this._provider = undefined;
   }
 
-  /**
-   * 创建决策 Provider（与 RAG 共用同一个百炼 key）。
-   *
-   * 返回 undefined 表示「现在还不能用」，调用方负责提示。
-   * 两种情况都返回 undefined：
-   *   - 没填 key
-   *   - 没填 workspaceId（缺省会拼出 https://.cn-beijing.maas... 这种无效 URL，
-   *     报出来是 HTTP 错误，作者根本看不出是「少填了一个字段」）
-   */
-  provider(): DecisionProvider | undefined {
+  get usesLocalModel(): boolean {
+    return vscode.workspace.getConfiguration().get<string>(DECISION_CFG.backend, "local") !== "dashscope";
+  }
+
+  provider(): Decider | undefined {
+    if (this.usesLocalModel) return this.localModels.decisionProvider();
     const creds = decisionCredentials({ apiKey: this.env.apiKey, workspaceId: this.env.workspaceId });
     if (!creds.usable) return undefined;
 
-    const { apiKey, workspaceId } = creds;
-
-    // 缓存失效条件：key 或 workspace 变了要重建，否则作者改完设置
-    // 还得重载窗口才生效（这曾是 §3.4.1 的缺口 2）
-    if (this._provider && (this._providerKey !== apiKey || this._providerWs !== workspaceId)) {
-      this._provider = undefined;
-    }
-    if (!this._provider) {
-      this._provider = new DecisionProvider({
-        workspaceId,
-        apiKey,
-        model: vscode.workspace.getConfiguration().get<"decision-model" | "decision-model-preview">(DECISION_CFG.model, "decision-model"),
-      });
-      this._providerKey = apiKey;
-      this._providerWs = workspaceId;
-    }
+    this._provider ??= new DecisionProvider({
+      workspaceId: creds.workspaceId,
+      apiKey: creds.apiKey,
+      model: vscode.workspace.getConfiguration().get<"decision-model" | "decision-model-preview">(DECISION_CFG.model, "decision-model"),
+    });
     return this._provider;
+  }
+
+  async requestProvider(): Promise<Decider | undefined> {
+    const decider = this.provider();
+    if (decider) return decider;
+    if (this.usesLocalModel) {
+      await this.localModels.chooseAndDownload("decision");
+      return this.provider();
+    }
+    this.promptKey();
+    return undefined;
   }
 
   /** 缺什么就说什么，不要笼统说「需要 API Key」 */
@@ -102,8 +99,8 @@ export class DecisionFeature implements vscode.Disposable {
     const editor = await resolveEditor((doc) => project.chapters.some((c) => c.path === doc.uri.fsPath));
     if (!editor) return void vscode.window.showWarningMessage("当前文件不是章节（chapters/*.md）");
 
-    const decider = this.provider();
-    if (!decider) return void this.promptKey();
+    const decider = await this.requestProvider();
+    if (!decider || this.store.project?.root !== project.root) return;
     const chapter = project.chapters.find((c) => c.path === editor.document.uri.fsPath);
     if (!chapter) return void vscode.window.showWarningMessage("当前文件不是章节（chapters/*.md）");
 
@@ -180,11 +177,9 @@ export class DecisionFeature implements vscode.Disposable {
     // 所以不能用记忆位置回落——从命令面板触发时没有选区是合理的。
     // 但提示要说清楚「先在编辑器里选中」，而不是笼统的「先选中一段」。
     const editor = vscode.window.activeTextEditor;
-    const decider = this.provider();
     if (!editor || editor.selection.isEmpty) {
       return void vscode.window.showInformationMessage("请在正文里选中一段冲突描述（含多个版本与来源），再执行这条命令");
     }
-    if (!decider) return void this.promptKey();
     const text = editor.document.getText(editor.selection);
     // 从「- 值【来源】」或「- **值**：说明【来源】」的行里抽版本
     const versions: AttributeConflict["versions"] = [];
@@ -199,6 +194,10 @@ export class DecisionFeature implements vscode.Disposable {
     }
     if (versions.length < 2) return void vscode.window.showWarningMessage(`没从选中文本里解析出 ≥2 个版本（识别到 ${versions.length} 个）`);
 
+    const decider = await this.requestProvider();
+    if (!decider) return;
+    const local = this.usesLocalModel;
+
     const attr = (await vscode.window.showInputBox({ prompt: "属性名", value: "发长" })) ?? "属性";
     const entity = (await vscode.window.showInputBox({ prompt: "属于谁", value: this.store.project?.entities.find((e) => e.kind === "character")?.name ?? "" })) ?? "角色";
     await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `决策模型裁决「${entity} · ${attr}」` }, async () => {
@@ -210,11 +209,14 @@ export class DecisionFeature implements vscode.Disposable {
         const md = new vscode.MarkdownString();
         md.appendMarkdown(`## 冲突裁决：${entity} · ${attr}\n\n`);
         md.appendMarkdown(`**建议采用**：${chosen ? `「${chosen.value}」（${chosen.source || "来源未标注"}）` : "需重新确认"}\n\n`);
-        md.appendMarkdown(`置信度 **${(v.adopt.confidence * 100).toFixed(0)}%** · 可信度 ${v.reliability.score.toFixed(1)}/3 · ${auto ? "✓ 可直接定稿" : "⚠ 建议人工复核"}\n\n`);
-        md.appendMarkdown("| 版本 | 值 | 来源 | 概率 |\n|---|---|---|---|\n");
+        md.appendMarkdown(local
+          ? "本地模型建议 · 请人工确认\n\n"
+          : `置信度 **${(v.adopt.confidence * 100).toFixed(0)}%** · 可信度 ${v.reliability.score.toFixed(1)}/3 · ${auto ? "✓ 可直接定稿" : "⚠ 建议人工复核"}\n\n`);
+        md.appendMarkdown(local ? "| 版本 | 值 | 来源 |\n|---|---|---|\n" : "| 版本 | 值 | 来源 | 概率 |\n|---|---|---|---|\n");
         versions.forEach((ver, i) => {
           const p = v.adopt.probabilities[`v${i + 1}`] ?? 0;
-          md.appendMarkdown(`| v${i + 1} | ${ver.value} | ${ver.source || "—"} | ${(p * 100).toFixed(1)}%${v.adopt.choice === `v${i + 1}` ? " ✓" : ""} |\n`);
+          const probability = local ? "" : ` ${(p * 100).toFixed(1)}%${v.adopt.choice === `v${i + 1}` ? " ✓" : ""} |`;
+          md.appendMarkdown(`| v${i + 1} | ${ver.value} | ${ver.source || "—"} |${probability}\n`);
         });
         md.appendMarkdown(`\n耗时 ${v.raw.latencyMs.toFixed(0)}ms · ${v.raw.usage.inputTokens} tokens`);
         const panel = vscode.window.createWebviewPanel("novelpad.decision", `裁决 · ${entity} · ${attr}`, vscode.ViewColumn.Beside, { enableScripts: false });

@@ -13,6 +13,7 @@
 |---|---|
 | 这个项目要做什么、为什么这么设计 | [PLAN.md](./PLAN.md) |
 | 现在做到哪一步了、什么能用什么不能用 | [STATUS.md](./STATUS.md) |
+| 本地模型下载、索引和 Windows 验收 | [LOCAL-MODELS.md](./LOCAL-MODELS.md) |
 | 界面（皮肤/排版/书房）怎么设计的 | [PLAN-UI.md](./PLAN-UI.md) |
 | 版本管理（时间线/批注/分支/托管）怎么设计的 | [PLAN-VERSIONING.md](./PLAN-VERSIONING.md) |
 | 颜色、字体、间距、组件规范 | [DESIGN.md](./DESIGN.md) |

@@ -286,6 +286,10 @@ jobs:
       - name: 塞入 NovelPad 扩展
         run: node shell/scripts/embed-extension.mjs "${{ matrix.out }}/resources/app" novelpad.vsix
 
+      - name: 内置本地模型推理引擎
+        if: matrix.name == 'windows' && needs.prepare.outputs.gulp == 'true'
+        run: node shell/scripts/embed-local-runtime.mjs "${{ matrix.out }}/resources/app"
+
       # 中文语言包：作者是中文写作者，菜单不该叫 File / Edit。
       # 语言包不进 upstream 源码，所以要在这里单独塞进 resources/app/extensions。
       # 下载带 sha256 校验——包是第三方产物，内容变了必须当场红。
@@ -358,7 +362,7 @@ jobs:
       # checksums 对不上 = 用户双击就是「安装损坏」，而 CI 面板依然全绿。
       - name: 产物体检
         if: matrix.archive == 'zip'
-        run: node shell/scripts/verify-artifact.mjs "NovelPad-${{ needs.prepare.outputs.tag }}-${{ matrix.name }}.zip" --expect-flat
+        run: node shell/scripts/verify-artifact.mjs "NovelPad-${{ needs.prepare.outputs.tag }}-${{ matrix.name }}.zip" --expect-flat ${{ matrix.name == 'windows' && needs.prepare.outputs.gulp == 'true' && '--expect-local-runtime' || '' }}
 
       - uses: actions/upload-artifact@v4
         with:

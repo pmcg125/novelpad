@@ -21,10 +21,11 @@ export function md5b64(buf) {
  *   entries: Array<{name: string, size: number}>,
  *   read: (name: string) => Buffer,
  *   expectFlat?: boolean,
+ *   expectLocalRuntime?: boolean,
  * }} input
  * @returns {Array<{name: string, ok: boolean, detail?: string}>}
  */
-export function inspectArtifact({ entries, read, expectFlat = false }) {
+export function inspectArtifact({ entries, read, expectFlat = false, expectLocalRuntime = false }) {
   const results = [];
   const check = (name, ok, detail = "") => results.push({ name, ok, detail });
   const byName = new Map(entries.map((e) => [e.name, e]));
@@ -39,6 +40,14 @@ export function inspectArtifact({ entries, read, expectFlat = false }) {
   }
 
   const appRoot = productEntry.name.replace(/resources\/app\/product\.json$/, "");
+  const weights = entries.find(({ name }) => /\.gguf(?:\.|$)/i.test(name));
+  check("模型权重由用户下载", !weights, weights?.name);
+  if (expectLocalRuntime) {
+    const runtime = `${appRoot}resources/app/novelpad-runtime/`;
+    for (const file of ["llama-server.exe", "llama-server-impl.dll", "ggml-cpu-x64.dll", "LICENSE-llama.cpp", "LICENSE-LLVM-OpenMP"]) {
+      check(`本地推理引擎包含 ${file}`, (byName.get(runtime + file)?.size ?? 0) > 0);
+    }
+  }
 
   /* ---- 2. 品牌与目录层级 ---- */
   if (expectFlat) {

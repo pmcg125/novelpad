@@ -216,6 +216,10 @@
         "icon": "$(database)"
       },
       {
+        "command": "novelpad.localModels.manage",
+        "title": "NovelPad: 管理本地模型"
+      },
+      {
         "command": "novelpad.rag.setApiKey",
         "title": "NovelPad: 设置百炼 API Key（RAG / 决策共用）"
       },
@@ -809,6 +813,14 @@
           "default": true,
           "description": "续写前检索相似场景与相关设定注入上下文。"
         },
+        "novelpad.rag.backend": {
+          "type": "string",
+          "scope": "application",
+          "enum": ["local", "dashscope"],
+          "enumDescriptions": ["在本机运行选定的向量模型。", "使用百炼向量服务，需要 API Key。"],
+          "default": "local",
+          "description": "建立和检索作品向量索引时使用的向量引擎。"
+        },
         "novelpad.rag.apiKey": {
           "type": "string",
           "default": "",
@@ -822,12 +834,12 @@
         "novelpad.rag.embeddingModel": {
           "type": "string",
           "default": "qwen3.7-text-embedding-flash",
-          "description": "向量模型。"
+          "description": "百炼向量模型。选择本地模型请使用「管理本地模型」。"
         },
         "novelpad.rag.rerank": {
           "type": "boolean",
           "default": true,
-          "description": "检索后用 qwen3.7-text-rerank 精排。"
+          "description": "使用百炼向量引擎时，启用百炼精排。"
         },
         "novelpad.rag.rerankModel": {
           "type": "string",
@@ -844,6 +856,14 @@
           "default": true,
           "description": "续写前用决策模型预判人物情绪 / 节奏 / 位置一致性。"
         },
+        "novelpad.decision.backend": {
+          "type": "string",
+          "scope": "application",
+          "enum": ["local", "dashscope"],
+          "enumDescriptions": ["在本机运行 Qwen 决策模型。", "使用百炼决策模型，需要 API Key 和业务空间 ID。"],
+          "default": "local",
+          "description": "章节审查、冲突裁决和续写预判所使用的决策引擎。"
+        },
         "novelpad.decision.workspaceId": {
           "type": "string",
           "default": "",
@@ -856,7 +876,13 @@
             "decision-model-preview"
           ],
           "default": "decision-model",
-          "description": "决策模型。"
+          "description": "百炼决策模型。选择本地模型请使用「管理本地模型」。"
+        },
+        "novelpad.localModels.runtimePath": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "llama-server 可执行文件的绝对路径。留空时使用随 Windows x64 安装包提供的引擎。"
         },
         "novelpad.studio.dailyTarget": {
           "type": "number",

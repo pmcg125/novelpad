@@ -25,6 +25,8 @@ export interface EmbeddingProvider {
   readonly id: string;
   readonly dims: number | undefined;
   embed(texts: string[]): Promise<EmbeddingResult>;
+  /** 需要查询指令的模型可单独编码检索输入。 */
+  embedQuery?(text: string): Promise<EmbeddingResult>;
 }
 
 export class EmbeddingError extends Error {

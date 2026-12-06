@@ -7,5 +7,7 @@ vitest.config.ts
 .dl.mjs
 **/*.map
 **/*.ts
+**/*.gguf
+**/*.gguf.*.part
 !**/*.d.ts
 node_modules/.cache/**
