@@ -402,7 +402,10 @@ jobs:
       # 单独验一次，因为它的失败方式很隐蔽：apply 能成功，但改错了位置，
       # 只有在真机上才会表现为「界面还是英文」。
       - name: 验证壳默认值补丁
-        run: node shell/scripts/verify-patch-003.mjs
+        run: node shell/scripts/verify-patch-003.mjs upstream
+
+      - name: 壳默认值补丁验证自检
+        run: node shell/scripts/verify-patch-003-selftest.mjs upstream
 
       # 内置扩展链路：解压与分析完全在纯 JS 里做。
       # 之前用 `tar -xf` 解 vsix，Windows 的 bsdtar 能读 zip，Linux 的 GNU tar 不能，

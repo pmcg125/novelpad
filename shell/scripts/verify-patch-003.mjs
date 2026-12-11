@@ -19,6 +19,9 @@ import { execFileSync } from "node:child_process";
 const TAG = "1.85.0";
 const RAW = `https://raw.githubusercontent.com/microsoft/vscode/${TAG}`;
 const PATCH = "shell/patches/003-shell-defaults.patch";
+// CI 已检出上游并应用补丁。用 Git 的 HEAD 读取原始文件，不能读取工作树：
+// 工作树此时已有补丁，再次应用会失败。独立运行时保留原来的下载方式。
+const upstream = process.argv[2] ? path.resolve(process.argv[2]) : undefined;
 const files = [
   "src/main.js",
   "src/vs/workbench/services/themes/common/workbenchThemeService.ts",
@@ -32,11 +35,17 @@ const files = [
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "np-apply-"));
 
 for (const f of files) {
-  const r = await fetch(`${RAW}/${f}`);
-  if (!r.ok) throw new Error(`下载失败 ${f}: ${r.status}`);
+  let contents;
+  if (upstream) {
+    contents = execFileSync("git", ["-C", upstream, "show", `HEAD:${f}`], { stdio: ["ignore", "pipe", "pipe"] });
+  } else {
+    const r = await fetch(`${RAW}/${f}`);
+    if (!r.ok) throw new Error(`下载失败 ${f}: ${r.status}`);
+    contents = Buffer.from(await r.arrayBuffer());
+  }
   const dest = path.join(root, f);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
-  fs.writeFileSync(dest, await r.text(), "utf8");
+  fs.writeFileSync(dest, contents);
 }
 
 execFileSync("git", ["init", "-q"], { cwd: root, stdio: "pipe" });
