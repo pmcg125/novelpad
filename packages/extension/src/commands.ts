@@ -7,7 +7,19 @@ import type { ProjectStore } from "./store";
 import type { Linter } from "./features/linter";
 import { chapterStatusLabel, type ChaptersProvider } from "./views/chapters";
 import type { EntitiesProvider } from "./views/entities";
-import { chapterTemplate, characterTemplate, toId } from "./templates";
+import { chapterTemplate } from "./templates";
+import { availableChapterOrder, writeNewChapter } from "./chapter-files";
+import { createCharacter } from "./features/create-character";
+
+async function exists(uri: vscode.Uri): Promise<boolean> {
+  try {
+    await vscode.workspace.fs.stat(uri);
+    return true;
+  } catch (error) {
+    if (error instanceof vscode.FileSystemError && error.code === "FileNotFound") return false;
+    throw error;
+  }
+}
 
 export function registerCommands(
   store: ProjectStore,
@@ -19,25 +31,35 @@ export function registerCommands(
   const cmd = (id: string, fn: (...a: any[]) => unknown) => d.push(vscode.commands.registerCommand(id, fn));
 
   cmd("novelpad.initProject", async () => {
-    const picked = await vscode.window.showOpenDialog({ canSelectFolders: true, openLabel: "选择作品文件夹" });
+    const picked = await vscode.window.showOpenDialog({ canSelectFiles: false, canSelectFolders: true, openLabel: "选择作品文件夹" });
     if (!picked?.[0]) return;
     const root = picked[0];
-    for (const dir of [".novelpad", "chapters", "outline", "characters", "world/locations", "world/factions", "world/items"]) {
-      await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(root, ...dir.split("/")));
-    }
-    const title = await vscode.window.showInputBox({ prompt: "作品名", value: "未命名作品" });
-    if (!title) return;
     const cfg = vscode.Uri.joinPath(root, ".novelpad", "config.json");
-    try {
-      await vscode.workspace.fs.stat(cfg);
-    } catch {
-      await vscode.workspace.fs.writeFile(cfg, Buffer.from(JSON.stringify({ title, chaptersDir: "chapters", outlineDir: "outline", exportProfile: "default" }, null, 2) + "\n"));
+    if (!(await exists(cfg))) {
+      const title = (await vscode.window.showInputBox({
+        prompt: "给作品起个名字",
+        value: "未命名作品",
+        validateInput: (value) => value.trim() ? undefined : "请输入作品名",
+      }))?.trim();
+      if (!title) return;
+
+      for (const dir of [".novelpad", "chapters", "outline", "characters", "world/locations", "world/factions", "world/items"]) {
+        await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(root, ...dir.split("/")));
+      }
+      const ignore = vscode.Uri.joinPath(root, ".novelpad", ".gitignore");
+      if (!(await exists(ignore))) await vscode.workspace.fs.writeFile(ignore, Buffer.from("index/\ncache/\n"));
+      const config = { title, chaptersDir: "chapters", outlineDir: "outline", exportProfile: "default" };
+      await vscode.workspace.fs.writeFile(cfg, Buffer.from(JSON.stringify(config, null, 2) + "\n"));
     }
-    await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(root, ".novelpad", ".gitignore"), Buffer.from("index/\ncache/\n"));
+
+    const current = store.root ?? vscode.workspace.workspaceFolders?.[0]?.uri;
+    if (current?.toString() !== root.toString()) {
+      await vscode.commands.executeCommand("vscode.openFolder", root, { forceNewWindow: false });
+      return;
+    }
     await store.refresh();
     chapters.refresh();
     entities.refresh();
-    void vscode.window.showInformationMessage(`NovelPad：已创建《${title}》`);
   });
 
   cmd("novelpad.newChapter", async () => {
@@ -46,15 +68,24 @@ export function registerCommands(
     const project = store.project;
     const next = (project?.chapters.length ?? 0) + 1;
     const maxOrder = project?.chapters.length ? Math.max(...project.chapters.map((c) => c.frontmatter.order)) : 0;
-    const order = Math.max(next, maxOrder + 1);
+    const dir = vscode.Uri.joinPath(root, project?.config.chaptersDir ?? "chapters");
+    const order = await availableChapterOrder(dir.fsPath, Math.max(next, maxOrder + 1));
     const title = await vscode.window.showInputBox({ prompt: "章节标题", value: `第${order}章`, validateInput: (v) => (v.trim() ? undefined : "标题不能为空") });
     if (!title) return;
     const lastVolume = project?.chapters.find((c) => c.frontmatter.order === maxOrder)?.frontmatter.volume;
     const volume = await vscode.window.showInputBox({ prompt: "所属卷（可留空）", value: lastVolume ?? "" });
     const fileName = `${String(order).padStart(3, "0")}.md`;
     const content = chapterTemplate({ order, title, volume: volume || undefined });
-    const uri = vscode.Uri.joinPath(root, project?.config.chaptersDir ?? "chapters", fileName);
-    await vscode.workspace.fs.writeFile(uri, Buffer.from(content, "utf8"));
+    const uri = vscode.Uri.joinPath(dir, fileName);
+    try {
+      await writeNewChapter(uri.fsPath, content);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+        void vscode.window.showWarningMessage(`章节文件 ${fileName} 已存在，原文件已保留。请重试新建章节。`);
+        return;
+      }
+      throw error;
+    }
     const doc = await vscode.window.showTextDocument(uri);
     const pos = new vscode.Position(doc.document.lineCount, 0);
     doc.selection = new vscode.Selection(pos, pos);
@@ -63,21 +94,7 @@ export function registerCommands(
   cmd("novelpad.newCharacter", async () => {
     const root = store.root;
     if (!root) return void vscode.window.showWarningMessage("请先打开一个作品");
-    const name = await vscode.window.showInputBox({ prompt: "角色名", validateInput: (v) => (v.trim() ? undefined : "不能为空") });
-    if (!name) return;
-    const id = await vscode.window.showInputBox({ prompt: "文件名（ID）", value: toId(name) });
-    if (!id) return;
-    const role = await vscode.window.showQuickPick(["protagonist", "antagonist", "supporting", "minor"], { placeHolder: "定位" });
-    const yaml = characterTemplate({ name, role });
-    const uri = vscode.Uri.joinPath(root, "characters", `${id}.yaml`);
-    try {
-      await vscode.workspace.fs.stat(uri);
-      return void vscode.window.showWarningMessage(`已存在 ${id}.yaml`);
-    } catch {
-      /* 不存在才创建 */
-    }
-    await vscode.workspace.fs.writeFile(uri, Buffer.from(yaml, "utf8"));
-    await vscode.window.showTextDocument(uri);
+    await createCharacter(root);
   });
 
   cmd("novelpad.openChapter", async (ch?: { path: string }) => {

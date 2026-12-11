@@ -13,10 +13,10 @@ export function toId(name: string): string {
 export function chapterTemplate(opts: { order: number; title: string; volume?: string; pov?: string }): string {
   return [
     "---",
-    `title: ${opts.title}`,
+    `title: ${JSON.stringify(opts.title)}`,
     `order: ${opts.order}`,
-    ...(opts.volume ? [`volume: ${opts.volume}`] : []),
-    ...(opts.pov ? [`pov: ${opts.pov}`] : []),
+    ...(opts.volume ? [`volume: ${JSON.stringify(opts.volume)}`] : []),
+    ...(opts.pov ? [`pov: ${JSON.stringify(opts.pov)}`] : []),
     "status: draft",
     "characters: []",
     "locations: []",
@@ -30,9 +30,9 @@ export function chapterTemplate(opts: { order: number; title: string; volume?: s
 
 export function characterTemplate(opts: { name: string; role?: string; aliases?: string[] }): string {
   return [
-    `name: ${opts.name}`,
+    `name: ${JSON.stringify(opts.name)}`,
     ...(opts.role ? [`role: ${opts.role}`] : []),
-    `aliases: [${(opts.aliases ?? []).join(", ")}]`,
+    `aliases: ${JSON.stringify(opts.aliases ?? [])}`,
     "tags: []",
     "summary: ",
     "attrs: {}",
