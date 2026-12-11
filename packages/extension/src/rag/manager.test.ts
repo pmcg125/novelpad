@@ -13,6 +13,9 @@ const mocks = vi.hoisted(() => ({
   executeCommand: vi.fn(),
   showWarningMessage: vi.fn(),
   showErrorMessage: vi.fn(),
+  showInformationMessage: vi.fn(),
+  cancelIndex: false,
+  cancelCallbacks: [] as (() => void)[],
 }));
 
 vi.mock("vscode", async () => {
@@ -32,9 +35,15 @@ vi.mock("vscode", async () => {
       createStatusBarItem: () => ({ show() {}, hide() {}, dispose() {} }),
       showWarningMessage: mocks.showWarningMessage,
       showErrorMessage: mocks.showErrorMessage,
-      showInformationMessage: () => Promise.resolve(undefined),
+      showInformationMessage: mocks.showInformationMessage,
       setStatusBarMessage: () => ({ dispose() {} }),
-      withProgress: (_options: unknown, task: (progress: { report(): void }) => Promise<unknown>) => task({ report() {} }),
+      withProgress: (_options: unknown, task: (progress: { report(): void }, token: unknown) => Promise<unknown>) => task({ report() {} }, {
+        get isCancellationRequested() { return mocks.cancelIndex; },
+        onCancellationRequested: (callback: () => void) => {
+          mocks.cancelCallbacks.push(callback);
+          return { dispose() { mocks.cancelCallbacks = mocks.cancelCallbacks.filter((item) => item !== callback); } };
+        },
+      }),
     },
   };
 });
@@ -77,7 +86,7 @@ describe("作品向量索引的手动构建", () => {
   function useLocalModel(overrides: { installed?: boolean; contextSize?: number } = {}) {
     const state = { id: "qwen-embedding-q4km", label: "Qwen Q4_K_M", installed: true, contextSize: 2048, ...overrides };
     const embed = vi.fn(async (texts: string[]) => vectorResult(texts));
-    const chooseAndDownload = vi.fn(async (_kind: "embedding" | "decision") => { state.installed = true; });
+    const chooseAndDownload = vi.fn(async (_kind: "embedding" | "decision") => { state.installed = true; return true; });
     rag.dispose();
     rag = new RagManager(store as ProjectStore, secrets, {
       embeddingState: () => ({ ...state }),
@@ -104,6 +113,9 @@ describe("作品向量索引的手动构建", () => {
     mocks.executeCommand.mockReset();
     mocks.showWarningMessage.mockReset().mockResolvedValue(undefined);
     mocks.showErrorMessage.mockReset();
+    mocks.showInformationMessage.mockReset();
+    mocks.cancelIndex = false;
+    mocks.cancelCallbacks = [];
   });
 
   afterEach(() => {
@@ -198,7 +210,7 @@ describe("作品向量索引的手动构建", () => {
     expect(await rag.getStatus()).toEqual({ state: "ready", chunks: 1 });
   });
 
-  it("默认本地模型未安装时只报告状态，手动点击才选择下载，下载完成后仍等待建立索引", async () => {
+  it("默认本地模型未安装时只报告状态，手动选择下载后继续建立索引", async () => {
     const { embed, chooseAndDownload } = useLocalModel({ installed: false });
     apiKey = "fake-key";
     store.project = project("本地待下载");
@@ -207,17 +219,69 @@ describe("作品向量索引的手动构建", () => {
     await rag.rebuild({ silent: true });
     expect(chooseAndDownload).not.toHaveBeenCalled();
 
-    await rag.rebuild();
-    expect(chooseAndDownload.mock.calls).toEqual([["embedding"]]);
-    expect(await rag.getStatus()).toEqual({ state: "missing", chunks: 0, modelLabel: "Qwen Q4_K_M" });
-    expect(embed).not.toHaveBeenCalled();
-
     expect(await rag.rebuild()).toMatchObject({ added: 1, chunks: 1 });
+    expect(chooseAndDownload.mock.calls).toEqual([["embedding"]]);
     expect(await rag.getStatus()).toEqual({ state: "ready", chunks: 1, modelLabel: "Qwen Q4_K_M" });
     expect(await rag.search("查询", { rerank: true })).toHaveLength(1);
     expect(embed).toHaveBeenCalledTimes(2);
     expect(secrets.get).not.toHaveBeenCalled();
     expect(mocks.embed).not.toHaveBeenCalled();
+  });
+
+  it("取消下载或下载失败时不会建立索引", async () => {
+    const { embed, chooseAndDownload } = useLocalModel({ installed: false });
+    store.project = project("取消下载");
+    chooseAndDownload.mockResolvedValue(false);
+    expect(await rag.rebuild()).toBeUndefined();
+    expect(embed).not.toHaveBeenCalled();
+    expect(await rag.getStatus()).toMatchObject({ state: "needs-download" });
+  });
+
+  it("下载期间切换作品不会在新作品或旧作品自动建索引", async () => {
+    const { embed, chooseAndDownload } = useLocalModel({ installed: false });
+    store.project = project("下载时的作品");
+    const other = project("另一个作品");
+    chooseAndDownload.mockImplementationOnce(async () => { store.project = other; return true; });
+    expect(await rag.rebuild()).toBeUndefined();
+    expect(embed).not.toHaveBeenCalled();
+  });
+
+  it("取消在途索引后保留已有索引文件并允许重试", async () => {
+    const { embed } = useLocalModel();
+    store.project = project("取消索引");
+    await rag.rebuild();
+    const indexDir = path.join(store.project.root, ".novelpad", "index");
+    const indexFile = path.join(indexDir, fs.readdirSync(indexDir)[0]!);
+    const previous = fs.readFileSync(indexFile, "utf8");
+    fs.writeFileSync(path.join(store.project.root, "设定.md"), "改过的内容", "utf8");
+    store.project = loadProject({ root: store.project.root });
+    let start!: () => void;
+    const started = new Promise<void>((resolve) => { start = resolve; });
+    let finish!: (result: EmbeddingResult) => void;
+    embed.mockImplementationOnce(() => {
+      start();
+      return new Promise((resolve) => { finish = resolve; });
+    });
+    const pending = rag.rebuild();
+    await started;
+    mocks.cancelIndex = true;
+    mocks.cancelCallbacks.forEach((callback) => callback());
+    finish(vectorResult(["改过的内容"]));
+    expect(await pending).toBeUndefined();
+    expect(fs.readFileSync(indexFile, "utf8")).toBe(previous);
+    expect(mocks.showErrorMessage).not.toHaveBeenCalled();
+    expect(mocks.showInformationMessage).toHaveBeenCalledWith("已取消建立索引，原有索引保持不变");
+    mocks.cancelIndex = false;
+    expect(await rag.rebuild()).toMatchObject({ added: 1, chunks: 1 });
+  });
+
+  it("请求超时产生 AbortError 时报告失败而不是用户取消", async () => {
+    const { embed } = useLocalModel();
+    store.project = project("索引超时");
+    embed.mockRejectedValueOnce(new DOMException("请求超时", "AbortError"));
+    expect(await rag.rebuild()).toBeUndefined();
+    expect(mocks.showErrorMessage).toHaveBeenCalledWith("NovelPad 索引失败：请求超时");
+    expect(mocks.showInformationMessage).not.toHaveBeenCalledWith("已取消建立索引，原有索引保持不变");
   });
 
   it("本地索引按作品和模型隔离，云端仍使用旧索引路径", async () => {

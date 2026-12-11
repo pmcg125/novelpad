@@ -13,7 +13,7 @@ export class LocalModels implements vscode.Disposable {
   private readonly runtime = new LocalModelRuntime();
   private readonly changed = new vscode.EventEmitter<void>();
   private readonly lifetime = new AbortController();
-  private readonly selections = new Map<ModelKind, Promise<void>>();
+  private readonly selections = new Map<ModelKind, Promise<boolean>>();
   readonly onDidChange = this.changed.event;
 
   constructor(private readonly context: vscode.ExtensionContext) {}
@@ -38,11 +38,13 @@ export class LocalModels implements vscode.Disposable {
 
   embeddingProvider(): EmbeddingProvider {
     const model = this.current(EMBEDDING_MODELS);
-    const embed = async (texts: string[]) => {
+    const embed = async (texts: string[], signal?: AbortSignal) => {
       if (!texts.length) return { vectors: [], model: model.id, promptTokens: 0 };
+      signal?.throwIfAborted();
       const endpoint = await this.endpoint(model);
+      signal?.throwIfAborted();
       const provider = new OpenAICompatibleEmbedding({ ...endpoint, model: model.id, batchSize: 1, timeoutMs: 120_000 });
-      const result = await provider.embed(texts);
+      const result = await provider.embed(texts, signal);
       if (result.vectors.some((vector) => vector.length !== model.dimensions || !vector.every(Number.isFinite))) {
         throw new Error(`${model.label} 返回了无效向量`);
       }
@@ -101,7 +103,7 @@ export class LocalModels implements vscode.Disposable {
     if (selected) await this.chooseAndDownload(selected.modelKind);
   }
 
-  chooseAndDownload(kind: ModelKind): Promise<void> {
+  chooseAndDownload(kind: ModelKind): Promise<boolean> {
     const active = this.selections.get(kind);
     if (active) return active;
     const selection = this.select(kind).finally(() => this.selections.delete(kind));
@@ -109,7 +111,7 @@ export class LocalModels implements vscode.Disposable {
     return selection;
   }
 
-  private async select(kind: ModelKind): Promise<void> {
+  private async select(kind: ModelKind): Promise<boolean> {
     const models: readonly LocalModel[] = kind === "embedding" ? EMBEDDING_MODELS : DECISION_MODELS;
     const current = this.current(models);
     const items = models.map((model) => {
@@ -125,18 +127,20 @@ export class LocalModels implements vscode.Disposable {
       title: `本地${KIND_LABELS[kind]}模型`,
       placeHolder: "选择一项启用，首次使用时下载到本机",
     });
-    if (!selected || this.lifetime.signal.aborted) return;
+    if (!selected || this.lifetime.signal.aborted) return false;
     const { model } = selected;
 
     try {
       this.runtimePath();
-      if (!this.installed(model) && !await this.download(model)) return;
+      if (!this.installed(model) && !await this.download(model)) return false;
       await this.context.globalState.update(`${SETTINGS}.${kind}`, model.id);
       this.changed.fire();
       void vscode.window.showInformationMessage(`已启用 ${model.label}（${KIND_LABELS[kind]}）`);
+      return true;
     } catch (error) {
       const action = await vscode.window.showErrorMessage(`${model.label} 启用失败：${(error as Error).message}`, "打开本地模型设置");
       if (action) void vscode.commands.executeCommand("workbench.action.openSettings", `${SETTINGS}.runtimePath`);
+      return false;
     }
   }
 

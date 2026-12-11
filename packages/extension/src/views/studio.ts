@@ -723,8 +723,8 @@ function indexCard(index) {
   const status = busy ? "正在建立索引…" : setup ? "需要配置百炼 API Key"
     : download ? "等待下载向量模型" : index.state === "ready" ? "已索引 " + nf(index.chunks) + " 个片段" : "尚未建立";
   const button = busy ? "正在建立…" : setup ? "配置索引服务"
-    : download ? "下载向量模型" : index.state === "ready" ? "更新索引" : "建立索引";
-  const action = setup ? "configureIndex" : download ? "downloadIndexModel" : "rebuildIndex";
+    : download ? "下载模型并建立索引" : index.state === "ready" ? "更新索引" : "建立索引";
+  const action = setup ? "configureIndex" : "rebuildIndex";
   return \`<section class="index-card" aria-labelledby="rag-index-title">
     <div>
       <h2 id="rag-index-title">作品向量索引</h2>
@@ -888,8 +888,8 @@ function bind() {
         if (indexPending) return;
         indexPending = true;
         el.disabled = true;
-        el.textContent = "正在建立…";
-        $("#rag-index-status").textContent = "正在建立索引…";
+        el.textContent = "正在准备…";
+        $("#rag-index-status").textContent = "正在准备索引…";
       }
       vscode.postMessage({ type: el.dataset.a });
     };

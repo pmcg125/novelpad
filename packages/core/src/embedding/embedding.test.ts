@@ -107,6 +107,53 @@ describe("VectorIndex", () => {
     expect(VectorIndex.load(file, other)).toBeUndefined();
   });
 
+  it("取消在途请求时不会提交未完成的索引，随后可重新构建", async () => {
+    const request = new AbortController();
+    const base = new MockEmbedding(8);
+    let started!: () => void;
+    const waiting = new Promise<void>((resolve) => { started = resolve; });
+    const embed = vi.fn(async (texts: string[], signal?: AbortSignal) => {
+      started();
+      await new Promise<void>((resolve) => signal?.addEventListener("abort", () => resolve(), { once: true }));
+      return base.embed(texts);
+    });
+    const idx = new VectorIndex({ id: base.id, dims: base.dims, embed });
+    const chunks = chunkChapter("新的正文", { kind: "chapter", file: "a", order: 1, title: "第一章" });
+    const pending = idx.sync(chunks, undefined, request.signal);
+    await waiting;
+    request.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(idx.size).toBe(0);
+    embed.mockImplementationOnce((texts) => base.embed(texts));
+    expect(await idx.sync(chunks)).toMatchObject({ added: 1, chunks: 1 });
+  });
+
+  it("取消会中止进行中的 Embedding HTTP 请求", async () => {
+    const request = new AbortController();
+    let started!: () => void;
+    const waiting = new Promise<void>((resolve) => { started = resolve; });
+    const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => {
+      started();
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("已取消", "AbortError")), { once: true });
+      });
+    });
+    const provider = new OpenAICompatibleEmbedding({ baseUrl: "http://localhost", model: "test", fetch: fetchImpl });
+    const pending = provider.embed(["正文"], request.signal);
+    await waiting;
+    request.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("Embedding 请求超时会报告超时，而不是用户取消", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new DOMException("请求中止", "AbortError")), { once: true });
+    }));
+    const provider = new OpenAICompatibleEmbedding({ baseUrl: "http://localhost", model: "test", fetch: fetchImpl, timeoutMs: 20 });
+    await expect(provider.embed(["正文"])).rejects.toMatchObject({ name: "EmbeddingError", message: "Embedding 请求超时（0.02 秒）" });
+  });
+
   it("cosine", () => {
     expect(cosine([1, 0], [1, 0])).toBeCloseTo(1);
     expect(cosine([1, 0], [0, 1])).toBeCloseTo(0);

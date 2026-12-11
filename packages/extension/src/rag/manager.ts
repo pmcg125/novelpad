@@ -216,39 +216,57 @@ export class RagManager implements vscode.Disposable {
   }
 
   private async buildIndex(project: NonNullable<ProjectStore["project"]>, silent?: boolean): Promise<IndexResult | undefined> {
+    let cancelled = false;
     try {
-      const target = await this.resolveTarget(project.root);
+      let target = await this.resolveTarget(project.root);
       if (!this.isCurrent(target)) return undefined;
-      const { source, credentials } = target;
-      const embedder = this.embedder(target);
+      let embedder = this.embedder(target);
       if (!embedder) {
-        if (!silent && source.kind === "local") {
-          await this.local?.chooseAndDownload("embedding");
+        if (!silent && target.source.kind === "local") {
+          const selected = await this.local?.chooseAndDownload("embedding");
+          if (!selected || this.store.project?.root !== project.root) return undefined;
+          target = await this.resolveTarget(project.root);
+          if (target.source.kind !== "local" || !this.isCurrent(target)) return undefined;
+          embedder = this.embedder(target);
         } else if (!silent) {
           const action = await vscode.window.showWarningMessage("NovelPad：RAG 需要百炼（DashScope）API Key", "设置 Key");
           if (action) await vscode.commands.executeCommand("novelpad.rag.setApiKey");
         }
-        return undefined;
+        if (!embedder) return undefined;
       }
+      const { source, credentials } = target;
       if (source.kind === "dashscope" && !credentials?.workspaceId) {
         void vscode.window.setStatusBarMessage("NovelPad：未填业务空间 ID，Rerank 已跳过（向量检索仍可用）", 6000);
       }
       const file = this.indexFile(target);
       const idx = VectorIndex.load(file, embedder) ?? new VectorIndex(embedder);
-      const collected = collectChunks(project);
+      const collected = collectChunks(this.store.project?.root === project.root ? this.store.project : project);
       const chunks = source.kind === "local" ? splitLocalChunks(collected, source.contextSize) : collected;
       this.status.text = `$(sync~spin) 索引中 0/${chunks.length}`;
       this.status.show();
       const result = await vscode.window.withProgress(
-        { location: vscode.ProgressLocation.Notification, title: "NovelPad 建立向量索引", cancellable: false },
-        async (progress) => {
-          return idx.sync(chunks, (done, total) => {
-            const inc = Math.max(1, Math.round(total / 20));
-            progress.report({ message: `${done}/${total}`, increment: inc });
-            if (this.store.project?.root === project.root) {
-              this.status.text = `$(sync~spin) 索引中 ${done}/${total}`;
-            }
-          });
+        { location: vscode.ProgressLocation.Notification, title: "NovelPad 建立向量索引", cancellable: true },
+        async (progress, token) => {
+          const controller = new AbortController();
+          const cancel = () => {
+            cancelled = true;
+            controller.abort();
+          };
+          const subscription = token.onCancellationRequested(cancel);
+          if (token.isCancellationRequested) cancel();
+          let previousPercent = 0;
+          try {
+            return await idx.sync(chunks, (done, total) => {
+              const percent = total ? Math.floor(done / total * 100) : 100;
+              progress.report({ message: `${done}/${total}`, increment: percent - previousPercent });
+              previousPercent = percent;
+              if (this.store.project?.root === project.root) {
+                this.status.text = `$(sync~spin) 索引中 ${done}/${total}`;
+              }
+            }, controller.signal);
+          } finally {
+            subscription.dispose();
+          }
         },
       );
       idx.save(file);
@@ -262,6 +280,10 @@ export class RagManager implements vscode.Disposable {
       }
       return result;
     } catch (e) {
+      if (cancelled) {
+        if (!silent) void vscode.window.showInformationMessage("已取消建立索引，原有索引保持不变");
+        return undefined;
+      }
       void vscode.window.showErrorMessage(`NovelPad 索引失败：${(e as Error).message}`);
       return undefined;
     }

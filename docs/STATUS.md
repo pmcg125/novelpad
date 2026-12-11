@@ -1,5 +1,7 @@
 # NovelPad 现状
 
+> 2026-12-11：章节标题等字段安全写入 YAML，新建章节会跳过同名文件并独占创建；角色创建提供中文定位、自动建议文件名和重名保护。书房首次下载向量模型后会继续建索引，索引可取消，取消时保留旧索引，请求超时会单独提示。构建工作树的整仓构建、类型检查、扩展 272 项测试及 core Embedding 14 项测试通过（另 2 项外部测试跳过）。本轮新交互尚待 Windows 整包验收。
+
 > 本文只回答「现在是什么样」。设计动机与取舍见
 > [PLAN.md](./PLAN.md)、[PLAN-UI.md](./PLAN-UI.md)、[PLAN-VERSIONING.md](./PLAN-VERSIONING.md)、
 > [DESIGN.md](./DESIGN.md)。

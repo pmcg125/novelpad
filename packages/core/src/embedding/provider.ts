@@ -24,7 +24,7 @@ export interface EmbeddingResult {
 export interface EmbeddingProvider {
   readonly id: string;
   readonly dims: number | undefined;
-  embed(texts: string[]): Promise<EmbeddingResult>;
+  embed(texts: string[], signal?: AbortSignal): Promise<EmbeddingResult>;
   /** 需要查询指令的模型可单独编码检索输入。 */
   embedQuery?(text: string): Promise<EmbeddingResult>;
 }
@@ -50,13 +50,14 @@ export class OpenAICompatibleEmbedding implements EmbeddingProvider {
     this.batchSize = Math.min(cfg.batchSize ?? 10, 25);
   }
 
-  async embed(texts: string[]): Promise<EmbeddingResult> {
+  async embed(texts: string[], signal?: AbortSignal): Promise<EmbeddingResult> {
     if (!texts.length) return { vectors: [], model: this.cfg.model, promptTokens: 0 };
     const vectors: number[][] = [];
     let promptTokens = 0;
     for (let i = 0; i < texts.length; i += this.batchSize) {
+      signal?.throwIfAborted();
       const batch = texts.slice(i, i + this.batchSize);
-      const r = await this.embedBatch(batch);
+      const r = await this.embedBatch(batch, signal);
       vectors.push(...r.vectors);
       promptTokens += r.promptTokens;
       if (this.dims === undefined && r.vectors[0]) this.dims = r.vectors[0].length;
@@ -64,9 +65,17 @@ export class OpenAICompatibleEmbedding implements EmbeddingProvider {
     return { vectors, model: this.cfg.model, promptTokens };
   }
 
-  private async embedBatch(input: string[]): Promise<{ vectors: number[][]; promptTokens: number }> {
+  private async embedBatch(input: string[], signal?: AbortSignal): Promise<{ vectors: number[][]; promptTokens: number }> {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), this.cfg.timeoutMs ?? 30_000);
+    const abort = () => ctrl.abort();
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) abort();
+    const timeoutMs = this.cfg.timeoutMs ?? 30_000;
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      ctrl.abort();
+    }, timeoutMs);
     try {
       const res = await this.fetchImpl(`${this.baseUrl}/embeddings`, {
         method: "POST",
@@ -88,8 +97,12 @@ export class OpenAICompatibleEmbedding implements EmbeddingProvider {
         throw new EmbeddingError(`Embedding 返回数量不匹配：期望 ${input.length}，实际 ${vectors.length}`);
       }
       return { vectors, promptTokens: json.usage?.prompt_tokens ?? json.usage?.total_tokens ?? 0 };
+    } catch (error) {
+      if (timedOut && !signal?.aborted) throw new EmbeddingError(`Embedding 请求超时（${timeoutMs / 1000} 秒）`);
+      throw error;
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
     }
   }
 }

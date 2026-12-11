@@ -148,7 +148,8 @@ export class VectorIndex {
   }
 
   /** 增量更新：只嵌入 hash 变化的块 */
-  async sync(chunks: Chunk[], onProgress?: (done: number, total: number) => void): Promise<IndexResult> {
+  async sync(chunks: Chunk[], onProgress?: (done: number, total: number) => void, signal?: AbortSignal): Promise<IndexResult> {
+    signal?.throwIfAborted();
     const existing = new Map(this.store.chunks.map((c) => [c.id, c]));
     const keep = new Set<string>();
     const toEmbed: Chunk[] = [];
@@ -166,12 +167,15 @@ export class VectorIndex {
     const BATCH = 16;
     for (let i = 0; i < toEmbed.length; i += BATCH) {
       const batch = toEmbed.slice(i, i + BATCH);
-      const r = await this.embedder.embed(batch.map((c) => c.text));
+      const texts = batch.map((c) => c.text);
+      const r = signal ? await this.embedder.embed(texts, signal) : await this.embedder.embed(texts);
+      signal?.throwIfAborted();
       tokens += r.promptTokens;
       batch.forEach((c, j) => embedded.push({ ...c, vector: r.vectors[j]! }));
       onProgress?.(Math.min(i + BATCH, toEmbed.length), toEmbed.length);
     }
 
+    signal?.throwIfAborted();
     for (const c of embedded) existing.set(c.id, c);
     const ordered = chunks.map((c) => ({ ...c, vector: existing.get(c.id)!.vector }));
     this.store = { model: this.embedder.id, dims: this.store.dims || embedded[0]?.vector.length || 0, chunks: ordered };
