@@ -26,3 +26,12 @@ export function workspaceTrustDefault(workbench) {
 export function hasChineseLocaleTemplate(main) {
   return /(\\*)"locale\1"\s*:\s*\1"zh-cn\1"/.test(main) || /'locale'\s*:\s*'zh-cn'/.test(main);
 }
+
+export function hasProgramChineseDefault(main) {
+  const selection = /\b(?:const|let|var)\s+locale\s*=\s*getNovelPadLocale\s*\(\s*argvConfig\s*\)/.exec(main);
+  const resolver = /\bfunction\s+getNovelPadLocale\s*\([^)]*\)\s*\{([^{}]*)\}/.exec(main)?.[1];
+  const nls = /\bnlsConfigurationPromise\s*=\s*getNLSConfiguration\s*\([^;]*,\s*locale\s*,\s*osLocale\s*\)/.exec(main);
+  // esbuild can rename a local variable (e.g. locale2). Follow the same name in all branches.
+  const chineseDefault = /\breturn\s+!\s*(\w+)\s*\|\|\s*\1\s*===\s*['"]zh['"]\s*\?\s*['"]zh-cn['"]\s*:\s*processZhLocale\(\s*\1\s*\)/;
+  return Boolean(selection && nls && selection.index < nls.index && resolver && chineseDefault.test(resolver));
+}

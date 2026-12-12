@@ -8,13 +8,17 @@
  * 除了「能 apply」，还要检查三处改动的**语义**是否对：
  *   1. argv 模板里新增的是字符串数组元素（写成裸对象属性会让主进程
  *      SyntaxError，弹窗「A JavaScript error occurred in the main process」）
- *   2. bootstrap 调用必须早于 getUserDefinedLocale
+ *   2. 主进程先确定默认语言，再在读取 NLS 之前准备内置翻译
  *   3. 信任开关改成 false，而「空窗口默认可信」那条 default: true 必须保留
  */
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { execFileSync } from "node:child_process";
+import vm from "node:vm";
+import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
+import { hasProgramChineseDefault } from "./lib/shell-defaults.mjs";
 
 const TAG = "1.85.0";
 const RAW = `https://raw.githubusercontent.com/microsoft/vscode/${TAG}`;
@@ -71,46 +75,13 @@ const themeMain = fs.readFileSync(path.join(root, files[5]), "utf8");
 const splash = fs.readFileSync(path.join(root, files[6]), "utf8");
 
 /* ---------- 语义检查 ---------- */
+const localeAt = main.indexOf("const locale = getNovelPadLocale(argvConfig);");
+const packAt = main.indexOf("ensureNovelPadLanguagePacksSync(userDataPath);");
+const nlsAt = main.indexOf("nlsConfigurationPromise = getNLSConfiguration(");
 const checks = [
-  // 1. argv 模板：locale 必须作为**数组元素**存在，即形如
-  //    '\t"locale": "zh-cn",'
-  // 用「行首是引号或单引号、且该行以 ', 结尾」判定，避免转义层级写错。
-  // 真正的验证在下面的「抽出数组求值」里（那个才是硬的）。
-  [
-    "argv 模板里 locale 是字符串数组元素",
-    main.split("\n").some((l) => {
-      const s = l.trim();
-      return /^['"]\\t["']?locale/.test(s) || /^['"]\\t\\?"locale\\?"/.test(s) || (s.startsWith("'\\t") && s.includes("locale") && s.endsWith("',"));
-    }),
-  ],
-  // 反例：裸对象属性会让主进程崩（实测弹窗「A JavaScript error occurred in
-  // the main process」，窗口永不出现）
-  ["没有写成裸对象属性", !/^\s*"locale":\s*"zh-cn",$/m.test(main)],
-  // 2. bootstrap
-  ["bootstrap 函数已插入", main.includes("function ensureNovelPadBootstrapSync()")],
-  ["bootstrap 复用上游路径逻辑", main.includes("const argvFile = getArgvConfigPath();")],
-  // 关键：userDataPath 在这一步还没声明（第 57 行），必须自己算，
-  // 且用的函数与参数要和第 57 行一致。
-  [
-    "bootstrap 自行计算 userDataPath（不依赖尚未声明的变量）",
-    /function ensureNovelPadBootstrapSync\(\)[\s\S]*?getUserDataPath\(args,\s*product\.nameShort/.test(main),
-  ],
-  ["bootstrap 会补 argv.json", main.includes("if (!fs.existsSync(argvFile)) {")],
-  ["bootstrap 会补 languagepacks.json", main.includes("const targetFile = path.join(userDataPath, 'languagepacks.json');")],
-  ["翻译路径运行时拼绝对路径", main.includes("translations[id] = path.join(appRoot, pack.translations[id]);")],
-  // 时序：必须早于 argvConfig 求值（那一行内部就读 argv.json），
-  // 也早于 locale 解析与 NLS 解析
-  [
-    "bootstrap 调用早于 argvConfig 求值",
-    main.indexOf("ensureNovelPadBootstrapSync();") < main.indexOf("const argvConfig = configureCommandlineSwitchesSync(args);"),
-  ],
-  [
-    "bootstrap 调用早于 locale 解析",
-    main.indexOf("ensureNovelPadBootstrapSync();") < main.indexOf("const locale = getUserDefinedLocale(argvConfig);"),
-  ],
-  // 只该有一个调用点：两处调用会让 argv.json 被写两次（第二次已存在，无害
-  // 但没必要），也说明补丁被重复应用了
-  ["bootstrap 只有一个调用点", main.split("ensureNovelPadBootstrapSync();").length - 1 === 1],
+  ["主进程有简体中文默认值", hasProgramChineseDefault(main)],
+  ["准备语言包早于读取 NLS", localeAt >= 0 && localeAt < packAt && packAt < nlsAt],
+  ["只在主进程调用一次语言包准备", main.split("ensureNovelPadLanguagePacksSync(userDataPath);").length === 2],
   // 3. 信任
   ["信任机制默认关闭", /\[WORKSPACE_TRUST_ENABLED\][\s\S]{0,900}?default: false,/.test(ws)],
   ["「空窗口默认可信」未被误改", (ws.match(/default:\s*true,/g) ?? []).length === 1],
@@ -179,6 +150,107 @@ if (start < 0) {
     console.error(`FAIL argv 模板求值失败：${e.message}`);
     bad++;
   }
+}
+
+/* ---------- 执行主进程语言选择及语言包修复 ---------- */
+try {
+  const app = path.join(root, "locale-fixture");
+  const user = path.join(app, "profile");
+  const filename = path.join(user, "languagepacks.json");
+  const builtin = { extensionIdentifier: { id: "ms-ceintl.vscode-language-pack-zh-hans" }, version: "1.85.0" };
+  const hash = createHash("md5").update(builtin.extensionIdentifier.id).update(builtin.version).digest("hex");
+  const relative = "extensions/zh/translation.json";
+  const current = path.join(app, relative);
+  fs.mkdirSync(path.dirname(current), { recursive: true });
+  fs.writeFileSync(current, "{}");
+  const writeTemplate = (hash, extension) => fs.writeFileSync(path.join(app, "novelpad-languagepack.json"), JSON.stringify({
+    "zh-cn": { hash, extensions: [extension], translations: { vscode: relative } },
+  }));
+  writeTemplate(hash, builtin);
+
+  const args = {};
+  const upstreamFn = (name) => main.match(new RegExp(`^function ${name}\\([^)]*\\) \\{[\\s\\S]*?^\\}`, "m"))?.[0];
+  const helpers = main.slice(main.indexOf("function getNovelPadLocale("), main.indexOf("const resolved = app.getPreferredSystemLanguages"));
+  const startup = main.slice(localeAt, main.indexOf("const { getNLSConfiguration }", packAt));
+  const runtime = vm.runInNewContext(`${upstreamFn("processZhLocale")}\n${upstreamFn("getUserDefinedLocale")}\n${helpers}\n
+    function prepare(userDataPath, argvConfig = {}) { ${startup} }
+    ({ getNovelPadLocale, ensureNovelPadLanguagePacksSync, prepare });`, {
+    require: createRequire(import.meta.url),
+    args, fs, path, process, product: { commit: "fixture" }, __dirname: path.join(app, "out"), console,
+  });
+  const assert = (label, ok) => {
+    console.log(`${ok ? "OK  " : "FAIL"} ${label}`);
+    if (!ok) bad++;
+  };
+
+  assert("缺少 locale 或 locale 为空白时默认简体中文", runtime.getNovelPadLocale({}) === "zh-cn" && runtime.getNovelPadLocale({ locale: " " }) === "zh-cn");
+  assert("简体中文别名归一，保留显式语言", runtime.getNovelPadLocale({ locale: "zh-Hans" }) === "zh-cn" && runtime.getNovelPadLocale({ locale: "en" }) === "en");
+  args.locale = "en";
+  assert("命令行显式指定的语言优先", runtime.getNovelPadLocale({ locale: "zh-cn" }) === "en");
+
+  runtime.ensureNovelPadLanguagePacksSync(user);
+  const read = () => JSON.parse(fs.readFileSync(filename, "utf8"));
+  assert("无语言包清单时使用当前安装包路径", read()["zh-cn"].translations.vscode === current);
+  fs.writeFileSync(filename, "broken JSON");
+  runtime.ensureNovelPadLanguagePacksSync(user);
+  assert("损坏的语言包清单可重建", read()["zh-cn"].translations.vscode === current);
+
+  const french = { hash: "f".repeat(32), translations: {} };
+  const stale = { "zh-cn": { hash, translations: { vscode: path.join(root, "old-app", "translation.json") } }, fr: french };
+  fs.writeFileSync(filename, JSON.stringify(stale));
+  const cache = path.join(user, "clp", `${hash}.zh-cn`);
+  const core = path.join(cache, "fixture");
+  const marker = path.join(cache, "corrupted.info");
+  fs.mkdirSync(core, { recursive: true });
+  runtime.ensureNovelPadLanguagePacksSync(user);
+  const updated = read();
+  assert("旧包路径校正为当前安装路径并保留其他语言", updated["zh-cn"].translations.vscode === current && JSON.stringify(updated.fr) === JSON.stringify(french));
+  assert("不完整的中文缓存交给上游重建", fs.existsSync(marker));
+
+  fs.rmSync(marker);
+  fs.writeFileSync(path.join(cache, "tcf.json"), JSON.stringify(updated["zh-cn"].translations));
+  for (const name of ["vs!code!electron-main!main.nls.json", "vs!workbench!workbench.desktop.main.nls.json"]) {
+    fs.writeFileSync(path.join(core, name), '{"module":["中文"]}');
+  }
+  runtime.ensureNovelPadLanguagePacksSync(user);
+  assert("已验证的中文缓存继续复用", !fs.existsSync(marker));
+
+  // 同路径覆盖安装，原缓存、翻译路径和原哈希都合法，只有语言包版本发生变化。
+  const upgrade = { ...builtin, version: "1.85.1" };
+  const nextHash = createHash("md5").update(upgrade.extensionIdentifier.id).update(upgrade.version).digest("hex");
+  writeTemplate(nextHash, upgrade);
+  const original = fs.readFileSync(filename);
+  runtime.prepare(user);
+  delete args.locale;
+  runtime.prepare(user, { locale: "en" });
+  assert("显式英文跳过中文清单升级", fs.readFileSync(filename).equals(original));
+  runtime.prepare(user);
+  const upgraded = read()["zh-cn"];
+  assert("同路径升级中文包时切换缓存键", upgraded.hash === nextHash && upgraded.extensions[0].version === upgrade.version);
+  assert("升级不改写旧版缓存", !fs.existsSync(marker) && fs.existsSync(core));
+
+  const other = { extensionIdentifier: { id: "test.extra", uuid: "fixture-uuid" }, version: "2.0.0" };
+  const extraPath = path.join(user, "extra.json");
+  fs.writeFileSync(extraPath, "{}");
+  fs.writeFileSync(filename, JSON.stringify({
+    ...updated,
+    "zh-cn": { ...updated["zh-cn"], extensions: [other, builtin], translations: { vscode: current, "test.extra": extraPath } },
+  }));
+  runtime.prepare(user);
+  const combined = read()["zh-cn"];
+  const expectedHash = createHash("md5").update(other.extensionIdentifier.uuid).update(other.version)
+    .update(upgrade.extensionIdentifier.id).update(upgrade.version).digest("hex");
+  assert("多扩展按上游顺序和标识更新中文缓存键", combined.hash === expectedHash &&
+    JSON.stringify(combined.extensions) === JSON.stringify([other, upgrade]));
+  assert("中文包升级保留第三方翻译和其他语言", combined.translations["test.extra"] === extraPath &&
+    JSON.stringify(read().fr) === JSON.stringify(french));
+  const stable = JSON.stringify(read(), null, 2);
+  fs.writeFileSync(filename, stable);
+  runtime.prepare(user);
+  assert("同版本再次启动不会改写混合语言包清单", fs.readFileSync(filename, "utf8") === stable);
+} catch (error) {
+  console.error("FAIL 主进程语言探针", error);
+  bad++;
 }
 
 fs.rmSync(root, { recursive: true, force: true });

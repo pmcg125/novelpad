@@ -19,7 +19,7 @@
  *
  * ── 自检要证明什么 ──
  *
- *   1. 三项核心缺失都在时，必须红且逐项点名
+ *   1. 核心默认值缺失时，必须红且逐项点名
  *   2. 补上之后必须绿
  *   3. 把任意一项改回坏值，必须重新红（逐项）
  *   4. 语言包模板用绝对路径时，必须红（这条最容易漏——它不报错，
@@ -199,15 +199,12 @@ const hasFail = (out, key) => new RegExp(`FAIL\\s+${key}`).test(out);
  * 而这里要验的恰恰是判据，不是变换技巧。
  * ============================================================ */
 
-/** 打过补丁的 main.js：locale 进模板 + bootstrap 早于 argvConfig */
+/** 打过补丁的 main.js：程序默认简体中文，NLS 读取前初始化内置包 */
 const patchedMainCorrect = [
   "var args = parseCLIArgs();",
-  // 正确时序：bootstrap 先跑
-  "ensureNovelPadBootstrapSync();",
   "var argvConfig = configureCommandlineSwitchesSync(args);",
-  "function ensureNovelPadBootstrapSync() {",
-  "  var argvFile = getArgvConfigPath();",
-  "  var udp = getUserDataPath(args, product.nameShort);",
+  "var userDataPath = getUserDataPath(args, product.nameShort);",
+  "function ensureNovelPadLanguagePacksSync(userDataPath2) {",
   "  var tpl = path.join(__dirname, '..', 'novelpad-languagepack.json');",
   "}",
   "function createDefaultArgvConfigSync(p) {",
@@ -222,7 +219,13 @@ const patchedMainCorrect = [
   "  ];",
   "}",
   "function getUserDefinedLocale(c) { return c.locale; }",
-  "var locale = getUserDefinedLocale(argvConfig);",
+  "function getNovelPadLocale(argvConfig2) {",
+  "  const locale2 = getUserDefinedLocale(argvConfig2);",
+  '  return !locale2 || locale2 === "zh" ? "zh-cn" : processZhLocale(locale2);',
+  "}",
+  "var locale = getNovelPadLocale(argvConfig);",
+  "ensureNovelPadLanguagePacksSync(userDataPath);",
+  "nlsConfigurationPromise = getNLSConfiguration(product.commit, userDataPath, metaDataFile, locale, osLocale);",
 ].join("\n");
 
 const patchedWb = FILE.wbClean
@@ -245,10 +248,11 @@ const cases = [];
   const app = makeApp({ main: FILE.mainClean, wb: FILE.wbClean });
   const r = run(app);
   const caughtAll =
-    hasFail(r.out, "工作区信任默认关闭") && hasFail(r.out, "argv.json 默认 locale") && hasFail(r.out, "bootstrap");
+    hasFail(r.out, "工作区信任默认关闭") && hasFail(r.out, "argv.json 默认 locale") &&
+    hasFail(r.out, "主进程默认语言") && hasFail(r.out, "中文语言包初始化");
   cases.push({
-    name: "干净基线（三项都缺）→ 红且逐项点名",
-    ok: r.code !== 0 && fails(r.out) >= 3 && caughtAll,
+    name: "干净基线 → 红且逐项点名",
+    ok: r.code !== 0 && caughtAll,
     out: r.out,
   });
 }
@@ -257,7 +261,7 @@ const cases = [];
 {
   const app = makeApp({ main: patchedMainCorrect, wb: patchedWb });
   const r = run(app);
-  cases.push({ name: "三项都打对 → 绿", ok: r.code === 0, out: r.out });
+  cases.push({ name: "默认值都打对 → 绿", ok: r.code === 0, out: r.out });
 }
 {
   const app = makeApp({ main: patchedMainCorrect, wb: previewWb });
@@ -285,7 +289,20 @@ const cases = [];
 {
   const app = makeApp({ main: FILE.mainClean, wb: patchedWb });
   const r = run(app);
-  cases.push({ name: "只缺 locale + bootstrap → 红", ok: r.code !== 0 && hasFail(r.out, "argv.json 默认 locale"), out: r.out });
+  cases.push({ name: "缺少语言默认值与初始化 → 红", ok: r.code !== 0 && hasFail(r.out, "argv.json 默认 locale"), out: r.out });
+}
+{
+  const oldLocaleSelection = patchedMainCorrect.replace(
+    "var locale = getNovelPadLocale(argvConfig);",
+    "var locale = getUserDefinedLocale(argvConfig);",
+  );
+  const r = run(makeApp({ main: oldLocaleSelection, wb: patchedWb }));
+  cases.push({ name: "argv 模板正确但主进程未采用默认值 → 红", ok: r.code !== 0 && fails(r.out) === 1 && hasFail(r.out, "主进程默认语言"), out: r.out });
+}
+{
+  const englishDefault = patchedMainCorrect.replace('=== "zh" ? "zh-cn"', '=== "zh" ? "en"');
+  const r = run(makeApp({ main: englishDefault, wb: patchedWb }));
+  cases.push({ name: "主进程回退到英文 → 红", ok: r.code !== 0 && fails(r.out) === 1 && hasFail(r.out, "主进程默认语言"), out: r.out });
 }
 {
   for (const [kind, good, enabled] of [["正式包", patchedWb, "!0"], ["试用包", previewWb, "true"]]) {
@@ -308,16 +325,13 @@ const cases = [];
   });
 }
 
-/* ---------- 4. bootstrap 时序错（晚于 argvConfig）：必须红 ---------- */
+/* ---------- 4. 语言包在 NLS 读取后才初始化：必须红 ---------- */
 {
-  // 把调用挪到 argvConfig 之后
-  const wrongOrder = patchedMainCorrect.replace(
-    "ensureNovelPadBootstrapSync();\nvar argvConfig = configureCommandlineSwitchesSync(args);",
-    "var argvConfig = configureCommandlineSwitchesSync(args);\nensureNovelPadBootstrapSync();",
-  );
+  const bootstrap = "ensureNovelPadLanguagePacksSync(userDataPath);";
+  const wrongOrder = patchedMainCorrect.replace(bootstrap, "") + "\n" + bootstrap;
   const app = makeApp({ main: wrongOrder, wb: patchedWb });
   const r = run(app);
-  cases.push({ name: "bootstrap 晚于 argvConfig → 红", ok: r.code !== 0 && hasFail(r.out, "bootstrap 早于"), out: r.out });
+  cases.push({ name: "初始化晚于首次 NLS 读取 → 红", ok: r.code !== 0 && fails(r.out) === 1 && hasFail(r.out, "中文语言包在首次 NLS 读取前就绪"), out: r.out });
 }
 
 /* ---------- 5. 模板用绝对路径：必须红（换盘失效，且不报错） ---------- */
@@ -344,6 +358,11 @@ const cases = [];
   const app = makeApp({ main: patchedMainCorrect, wb: patchedWb, template: template({ count: 10 }) });
   const r = run(app);
   cases.push({ name: "模板翻译条数不足 → 红", ok: r.code !== 0, out: r.out });
+}
+{
+  const otherKey = template().replace('"vscode":', '"unexpected":');
+  const r = run(makeApp({ main: patchedMainCorrect, wb: patchedWb, template: otherKey }));
+  cases.push({ name: "模板翻译数量足够但缺少主程序翻译 → 红", ok: r.code !== 0 && hasFail(r.out, "languagepack 模板完整"), out: r.out });
 }
 
 /* ---------- 8. 默认主题改回蓝色：必须红 ---------- */

@@ -13,23 +13,19 @@
  *      判据：out/main.js 里 `getWorkspaceTrustEnabled` 的配置默认值是
  *            false（构建产物里是 `default:!1` 的压缩形式，改按语义探针）。
  *
- *   2. argv.json 默认 locale = zh-cn
- *      静态：只有真的生成过一次 argv.json 才看得到。
- *      判据：out/main.js 的默认模板数组里含 `"locale": "zh-cn"`。
+ *   2. 主进程首选简体中文
+ *      默认 argv.json 模板及实际传给 NLS 的语言都要检查。
  *
- *   3. 首启动补齐 languagepacks.json
- *      静态：文件由工作台写，首启动时还不存在。
- *      判据：out/main.js 含 bootstrap 函数；模板文件
+ *   3. NLS 读取前准备随包的简体中文翻译
+ *      判据：out/main.js 按顺序调用语言包初始化和 NLS；模板文件
  *            resources/app/novelpad-languagepack.json 存在且路径可解析；
  *            语言包扩展目录在 extensions/ 下。
  *
- * 为什么不在这脚本里真启动窗口：CI 里没有桌面会话（Windows runner 有，
- * 但要等窗口就绪、抓 CDP，脆且慢）。启动验证在本地做过（见 commit 说明），
- * CI 守住「构建产物里包含这些默认值」这一层。
+ * 此脚本不依赖桌面会话。Windows CI 另外执行 verify-first-run.mjs 验证实际界面。
  */
 import fs from "node:fs";
 import path from "node:path";
-import { hasChineseLocaleTemplate, workspaceTrustDefault } from "./lib/shell-defaults.mjs";
+import { hasChineseLocaleTemplate, hasProgramChineseDefault, workspaceTrustDefault } from "./lib/shell-defaults.mjs";
 
 const appDir = process.argv[2];
 if (!appDir) {
@@ -68,6 +64,7 @@ check("工作区信任默认关闭", trust.off, trust.detail);
 // 第一版只认第三种，结果在真实产物上永远红——而它之前没被跑到，
 // 所以这个漏洞一直没暴露，是判据自检（合成夹具用第二种形态）抓出来的。
 check("argv.json 默认 locale = zh-cn", hasChineseLocaleTemplate(main), "out/main.js 的默认模板里没有 locale");
+check("主进程默认语言 = zh-cn", hasProgramChineseDefault(main), "out/main.js 的 NLS 未采用程序的简体中文默认值");
 
 /* ---------- 3. 平台级默认颜色主题 ---------- */
 //
@@ -90,26 +87,18 @@ if (themeDefaultsBlock) {
 }
 check("平台默认主题是夜墨/宣纸（不是蓝色 Default）", themeOk, themeDetail);
 
-/* ---------- 4. 首启动补齐 argv.json 与 languagepacks.json ---------- */
-// 函数名可能随重构变化，所以判据看「行为」而不是具体名字：
-//   既要补 argv.json（getArgvConfigPath），也要补 languagepacks.json（模板引用）。
-const hasBootstrap =
-  (main.includes("ensureNovelPadBootstrapSync") || main.includes("ensureNovelPadLanguagePacksSync")) &&
-  main.includes("getArgvConfigPath") &&
-  main.includes("novelpad-languagepack.json");
+/* ---------- 4. NLS 读取前准备内置语言包 ---------- */
+const bootAt = main.search(/\bensureNovelPadLanguagePacksSync\s*\(\s*userDataPath\s*\)\s*;/);
+const nlsAt = main.search(/\bnlsConfigurationPromise\s*=\s*getNLSConfiguration\s*\(/);
 check(
-  "bootstrap 已编入 out/main.js（argv.json + languagepacks.json）",
-  hasBootstrap,
-  "找不到 bootstrap 函数或模板引用",
+  "中文语言包初始化已编入 out/main.js",
+  bootAt >= 0 && main.includes("novelpad-languagepack.json"),
+  "找不到内置语言包的初始化调用或模板引用",
 );
-
-// 时序同样要守：必须早于 argv.json 的第一次读取（configureCommandlineSwitchesSync）
-const bootAt = Math.max(main.indexOf("ensureNovelPadBootstrapSync();"), main.indexOf("ensureNovelPadLanguagePacksSync();"));
-const argvAt = main.indexOf("configureCommandlineSwitchesSync(args)");
 check(
-  "bootstrap 早于 argv.json 读取",
-  bootAt > 0 && argvAt > 0 && bootAt < argvAt,
-  bootAt < 0 ? "找不到 bootstrap 调用" : argvAt < 0 ? "找不到 argvConfig 求值" : `bootstrap@${bootAt} argvConfig@${argvAt}`,
+  "中文语言包在首次 NLS 读取前就绪",
+  bootAt >= 0 && nlsAt > bootAt,
+  bootAt < 0 ? "找不到内置语言包的初始化调用" : nlsAt < 0 ? "找不到首次 NLS 请求" : `languagePack@${bootAt} nls@${nlsAt}`,
 );
 
 const tpl = path.join(appDir, "novelpad-languagepack.json");
@@ -119,24 +108,25 @@ if (fs.existsSync(tpl)) {
   try {
     const j = JSON.parse(fs.readFileSync(tpl, "utf8"));
     const locales = Object.keys(j);
-    const first = j[locales[0]];
-    const paths = Object.values(first?.translations ?? {});
+    const translations = j["zh-cn"]?.translations ?? {};
+    const paths = Object.values(translations);
 
     // 路径必须都能解析（相对 app 根）
     const missing = paths.filter((p) => !fs.existsSync(path.join(appDir, String(p))));
 
     // 模板里必须是相对路径：写绝对路径的话，用户把软件装到别的盘就全失效，
     // 而且不报错、只是界面静默变英文。这条最容易漏，因为在开发机上永远正常。
-    const absolute = paths.filter((p) => /^[A-Za-z]:[\\/]|^\//.test(String(p)));
+    const absolute = paths.filter((p) => path.posix.isAbsolute(String(p)) || path.win32.isAbsolute(String(p)));
 
     // 条数下限：1.85.0 的语言包是 88 条（vscode 主体 + 87 个内置扩展）。
     // 少于 80 说明解压不完整或版本对不上——缺哪条，对应那部分界面就会
     // 回退英文，而不会报任何错。
     const MIN = 80;
+    const hasMain = typeof translations.vscode === "string";
 
-    tplOk = locales.includes("zh-cn") && paths.length >= MIN && missing.length === 0 && absolute.length === 0;
+    tplOk = hasMain && paths.length >= MIN && missing.length === 0 && absolute.length === 0;
     tplDetail =
-      `${locales.join(",")} / ${paths.length} 条（需 ≥${MIN}）/ 缺 ${missing.length} / 绝对路径 ${absolute.length}`;
+      `${locales.join(",")} / ${paths.length} 条（需 ≥${MIN}）/ 主程序翻译 ${hasMain ? "存在" : "缺失"} / 缺 ${missing.length} / 绝对路径 ${absolute.length}`;
     if (absolute.length) tplDetail += `  例：${absolute[0]}`;
   } catch (e) {
     tplDetail = `模板不是合法 JSON：${e.message}`;

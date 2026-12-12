@@ -1,42 +1,8 @@
 /**
- * 从真实上游源码生成 003 补丁。
+ * 从 VS Code 上游源码生成 NovelPad 的桌面壳默认值补丁。
  *
- * 三处壳默认值（标准 VS Code 里装的同一份扩展不受影响）：
- *   1. 默认关闭「工作区信任」
- *   2. 新生成的 argv.json 默认 locale = zh-cn
- *   3. 首启动补齐 argv.json 与 languagepacks.json
- *
- * ── 启动顺序（src/main.js 1.85.0，逐行核对过） ──
- *
- *   18: const path = require('path');
- *   19: const fs = require('fs');
- *   20: const os = require('os');
- *   23: const { getUserDataPath } = require('./vs/platform/environment/node/userDataPath');
- *   27: const product = require('../product.json');
- *   36: const args = parseCLIArgs();
- *   38: const argvConfig = configureCommandlineSwitchesSync(args);   ← 内部读 argv.json
- *   57: const userDataPath = getUserDataPath(args, product.nameShort);  ← 更晚
- *   ...
- *   const locale = getUserDefinedLocale(argvConfig);
- *   if (locale) { ... getNLSConfiguration(...) }                    ← 读 languagepacks.json
- *
- * ── 两个「读的时候还没有」 ──
- *
- * 1) argv.json：readArgvConfigSync() 在 ENOENT 时**当场生成**却不回填，
- *    直接返回 {}。所以首次启动那一轮 locale 永远是 undefined。
- *    实测：删掉 argv.json 全新启动 → 界面全英文；预置后 → 8/8 中文菜单。
- *
- * 2) languagepacks.json：由工作台启动后扫描扩展才写，首启动时不存在。
- *    实测：只有 argv.json 时 clp 缓存不生成、界面仍英文。
- *
- * ── 为什么一个函数就能同时补 ──
- *
- * getUserDataPath 在第 23 行就已经 require 进来了。所以在第 38 行之前
- * 用 `getUserDataPath(args, product.nameShort)` 自己算一次，得到的路径
- * 与第 57 行**完全一致**（同函数、同参数），不必等 userDataPath 声明。
- *
- * 于是插入点只有一个：`const argvConfig = configureCommandlineSwitchesSync(args);`
- * 之前。既早于读 argv.json，也早于读 languagepacks.json。
+ * 主进程在创建窗口前选定界面语言。用户未指定语言时使用简体中文。
+ * 语言包登记和损坏的中文缓存需要在上游读取 NLS 之前修复。
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -48,71 +14,97 @@ const RAW = `https://raw.githubusercontent.com/microsoft/vscode/${TAG}`;
 const OUT = process.argv[2] ?? "shell/patches/003-shell-defaults.patch";
 
 const BOOTSTRAP_FN = [
-  "/**",
-  " * NovelPad：首启动补齐 argv.json 的 locale 与 languagepacks.json。",
-  " *",
-  " * 上游有两处「读的时候文件还不存在」，而且都发生在 app ready 之前：",
-  " *",
-  " *   argv.json          readArgvConfigSync() 在 ENOENT 时生成却不回填，",
-  " *                      返回 {} → locale=undefined → 界面英文",
-  " *   languagepacks.json 由工作台启动后扫描扩展才写，首启动时不存在",
-  " *                      → 界面英文（第二次启动才读到上一轮写的）",
-  " *",
-  " * 实测：删掉 argv.json 全新启动 → 全英文；两份都预置 → 8/8 中文菜单。",
-  " * 「装完打开是英文，关掉再开才中文」不能当成品发，所以在这里补。",
-  " *",
-  " * userDataPath 在这一步还没声明（第 57 行），但 getUserDataPath 第 23 行",
-  " * 就已经 require 了。这里用同样的函数与参数算一次，结果与第 57 行一致。",
-  " *",
-  " * 只补缺失，绝不覆盖：argv.json 已存在就一个字都不动（作者可能把 locale",
-  " * 改成了 en），languagepacks.json 已存在也不动。",
-  " */",
-  "function ensureNovelPadBootstrapSync() {",
-  "\ttry {",
-  "\t\t// ---- 1. argv.json：默认中文界面 ----",
-  "\t\tconst argvFile = getArgvConfigPath();",
-  "\t\tif (!fs.existsSync(argvFile)) {",
-  "\t\t\tconst dir = path.dirname(argvFile);",
-  "\t\t\tif (!fs.existsSync(dir)) {",
-  "\t\t\t\tfs.mkdirSync(dir, { recursive: true });",
-  "\t\t\t}",
-  "\t\t\tfs.writeFileSync(argvFile, [",
-  "\t\t\t\t'// NovelPad 的启动参数（自动生成，可手工编辑）',",
-  "\t\t\t\t'{',",
-  "\t\t\t\t'\\t// 界面语言：中文。改成 \"en\" 用英文；整行删掉则跟随系统。',",
-  "\t\t\t\t'\\t\"locale\": \"zh-cn\"',",
-  "\t\t\t\t'}',",
-  "\t\t\t\t''",
-  "\t\t\t].join('\\n'));",
-  "\t\t}",
+  "function getNovelPadLocale(argvConfig) {",
+  "\tconst locale = getUserDefinedLocale(argvConfig)?.trim();",
+  "\treturn !locale || locale === 'zh' ? 'zh-cn' : processZhLocale(locale);",
+  "}",
   "",
-  "\t\t// ---- 2. languagepacks.json：让主进程能解析语言包 ----",
-  "\t\tconst userDataPath = getUserDataPath(args, product.nameShort ?? 'code-oss-dev');",
-  "\t\tconst targetFile = path.join(userDataPath, 'languagepacks.json');",
-  "\t\tif (fs.existsSync(targetFile)) {",
-  "\t\t\treturn;",
-  "\t\t}",
-  "\t\tconst appRoot = path.join(__dirname, '..');",
-  "\t\tconst templateFile = path.join(appRoot, 'novelpad-languagepack.json');",
-  "\t\tif (!fs.existsSync(templateFile)) {",
-  "\t\t\t// 不是 NovelPad 的壳，或构建时没塞语言包。保持英文，不报错。",
-  "\t\t\treturn;",
-  "\t\t}",
-  "\t\tconst template = JSON.parse(fs.readFileSync(templateFile).toString());",
-  "\t\tconst resolved = {};",
-  "\t\tfor (const localeId of Object.keys(template)) {",
-  "\t\t\tconst pack = template[localeId];",
-  "\t\t\tconst translations = {};",
-  "\t\t\tfor (const id of Object.keys(pack.translations || {})) {",
-  "\t\t\t\ttranslations[id] = path.join(appRoot, pack.translations[id]);",
-  "\t\t\t}",
-  "\t\t\tresolved[localeId] = Object.assign({}, pack, { translations });",
-  "\t\t}",
-  "\t\tfs.mkdirSync(userDataPath, { recursive: true });",
-  "\t\tfs.writeFileSync(targetFile, JSON.stringify(resolved));",
+  "function readNovelPadJsonObject(file) {",
+  "\ttry {",
+  "\t\tconst value = JSON.parse(fs.readFileSync(file, 'utf8'));",
+  "\t\treturn value && typeof value === 'object' && !Array.isArray(value) ? value : undefined;",
   "\t} catch (error) {",
-  "\t\t// 补不上就退回英文界面，不该阻断启动。",
-  "\t\tconsole.warn(`[novelpad] bootstrap failed (${error})`);",
+  "\t\tif (error instanceof SyntaxError || error.code === 'ENOENT' || error.code === 'EISDIR') {",
+  "\t\t\treturn undefined;",
+  "\t\t}",
+  "\t\tthrow error;",
+  "\t}",
+  "}",
+  "",
+  "function hasNovelPadTranslations(actual, expected) {",
+  "\tconst normalize = value => process.platform === 'win32' ? path.normalize(value).toLowerCase() : path.normalize(value);",
+  "\treturn Object.entries(expected).every(([id, file]) => typeof actual?.[id] === 'string' && typeof file === 'string' && normalize(actual[id]) === normalize(file));",
+  "}",
+  "",
+  "function getNovelPadChinesePackIdentity(bundled, previous) {",
+  "\t// 同一路径覆盖安装后，需要换到新版翻译的缓存。保留其他扩展的顺序和标识。",
+  "\tconst byId = new Map();",
+  "\tfor (const extension of Array.isArray(previous?.extensions) ? previous.extensions : []) {",
+  "\t\tconst id = extension?.extensionIdentifier?.id;",
+  "\t\tif (typeof id === 'string' && typeof extension.version === 'string') {",
+  "\t\t\tbyId.set(id.toLowerCase(), extension);",
+  "\t\t}",
+  "\t}",
+  "\tfor (const extension of bundled.extensions) {",
+  "\t\tbyId.set(extension.extensionIdentifier.id.toLowerCase(), extension);",
+  "\t}",
+  "\tif (byId.size === bundled.extensions.length) {",
+  "\t\treturn { extensions: bundled.extensions, hash: bundled.hash };",
+  "\t}",
+  "\t// 与上游 LanguagePacksCache.updateHash 一致，避免每次启动都重建混合缓存。",
+  "\tconst extensions = [...byId.values()];",
+  "\tconst hash = require('crypto').createHash('md5');",
+  "\tfor (const { extensionIdentifier, version } of extensions) {",
+  "\t\thash.update(extensionIdentifier.uuid || extensionIdentifier.id).update(version);",
+  "\t}",
+  "\treturn { extensions, hash: hash.digest('hex') };",
+  "}",
+  "",
+  "function repairNovelPadChineseCacheSync(userDataPath, pack) {",
+  "\tif (!product.commit) {",
+  "\t\treturn;",
+  "\t}",
+  "\tconst cacheRoot = path.join(userDataPath, 'clp', pack.hash + '.zh-cn');",
+  "\tconst core = path.join(cacheRoot, product.commit);",
+  "\tif (!fs.existsSync(core)) {",
+  "\t\treturn;",
+  "\t}",
+  "\tconst config = readNovelPadJsonObject(path.join(cacheRoot, 'tcf.json'));",
+  "\tconst complete = ['vs!code!electron-main!main.nls.json', 'vs!workbench!workbench.desktop.main.nls.json']",
+  "\t\t.every(name => Object.keys(readNovelPadJsonObject(path.join(core, name)) ?? {}).length > 0);",
+  "\tif (!config || Object.keys(config).length !== Object.keys(pack.translations).length || !hasNovelPadTranslations(config, pack.translations) || !complete) {",
+  "\t\t// 让上游重建这个语言包的缓存，不动其他语言或用户配置。",
+  "\t\tfs.writeFileSync(path.join(cacheRoot, 'corrupted.info'), '');",
+  "\t}",
+  "}",
+  "",
+  "function ensureNovelPadLanguagePacksSync(userDataPath) {",
+  "\ttry {",
+  "\t\tconst appRoot = path.join(__dirname, '..');",
+  "\t\tconst bundled = readNovelPadJsonObject(path.join(appRoot, 'novelpad-languagepack.json'))?.['zh-cn'];",
+  "\t\tif (!/^[a-f0-9]{32}$/i.test(bundled?.hash) || !Array.isArray(bundled.extensions) || !bundled.translations?.vscode || !fs.existsSync(path.join(appRoot, bundled.translations.vscode))) {",
+  "\t\t\treturn;",
+  "\t\t}",
+  "\t\tconst translations = Object.fromEntries(Object.entries(bundled.translations).map(([id, file]) => [id, path.join(appRoot, file)]));",
+  "\t\tconst file = path.join(userDataPath, 'languagepacks.json');",
+  "\t\tconst packs = readNovelPadJsonObject(file) ?? {};",
+  "\t\tlet pack = packs['zh-cn'];",
+  "\t\tconst identity = getNovelPadChinesePackIdentity(bundled, pack);",
+  "\t\tif (pack?.hash !== identity.hash || !hasNovelPadTranslations(pack.translations, translations)) {",
+  "\t\t\tpack = { ...bundled, ...identity, translations: { ...pack?.translations, ...translations } };",
+  "\t\t\tpacks['zh-cn'] = pack;",
+  "\t\t\tfs.mkdirSync(userDataPath, { recursive: true });",
+  "\t\t\tconst temporary = file + '.' + process.pid + '.tmp';",
+  "\t\t\ttry {",
+  "\t\t\t\tfs.writeFileSync(temporary, JSON.stringify(packs));",
+  "\t\t\t\tfs.renameSync(temporary, file);",
+  "\t\t\t} finally {",
+  "\t\t\t\tfs.rmSync(temporary, { force: true });",
+  "\t\t\t}",
+  "\t\t}",
+  "\t\trepairNovelPadChineseCacheSync(userDataPath, pack);",
+  "\t} catch (error) {",
+  "\t\tconsole.warn('[novelpad] Unable to prepare bundled Chinese translations:', error);",
   "\t}",
   "}",
   "",
@@ -139,29 +131,27 @@ const targets = [
         find: "\t\t\t'{',\n",
         insert:
           "\t\t\t'{',\n" +
-          "\t\t\t'\t// 界面语言：中文。改成 \"en\" 用英文；整行删掉则跟随系统。',\n" +
+          "\t\t\t'\t// 默认使用简体中文。可在这里指定其他界面语言。',\n" +
           "\t\t\t'\t\"locale\": \"zh-cn\",',\n" +
           "\t\t\t'',\n",
         label: "argv 模板加 locale",
       },
       {
-        // bootstrap 函数定义：放在 nlsConfigurationPromise 之后，
-        // 那时 path/fs/os/product/getUserDataPath/getArgvConfigPath 全都可用
-        // （函数声明会提升，但读起来更清楚）。
+        // 将语言选择和修复逻辑放到上游 NLS 初始化附近。
         find: "let nlsConfigurationPromise = undefined;\n",
         insert: "let nlsConfigurationPromise = undefined;\n\n" + BOOTSTRAP_FN,
         label: "插入 bootstrap 函数",
       },
       {
-        // 唯一调用点：早于 configureCommandlineSwitchesSync（读 argv.json），
-        // 也早于 getNLSConfiguration（读 languagepacks.json）。
-        find: "const argvConfig = configureCommandlineSwitchesSync(args);\n",
+        find: "const locale = getUserDefinedLocale(argvConfig);\nif (locale) {\n" +
+          "\tconst { getNLSConfiguration } = require('./vs/base/node/languagePacks');\n" +
+          "\tnlsConfigurationPromise = getNLSConfiguration(product.commit, userDataPath, metaDataFile, locale, osLocale);\n}\n",
         replace:
-          "// NovelPad：首启动补齐 argv.json 与 languagepacks.json。\n" +
-          "// 必须早于下一行——它内部会读 argv.json；读不到就回退英文。\n" +
-          "ensureNovelPadBootstrapSync();\n\n" +
-          "const argvConfig = configureCommandlineSwitchesSync(args);\n",
-        label: "调用 bootstrap",
+          "const locale = getNovelPadLocale(argvConfig);\n" +
+          "if (locale === 'zh-cn') {\n\tensureNovelPadLanguagePacksSync(userDataPath);\n}\n" +
+          "const { getNLSConfiguration } = require('./vs/base/node/languagePacks');\n" +
+          "nlsConfigurationPromise = getNLSConfiguration(product.commit, userDataPath, metaDataFile, locale, osLocale);\n",
+        label: "主进程选择默认语言并准备内置翻译",
       },
     ],
   },
@@ -433,7 +423,9 @@ for (const t of targets) {
   // （内容就是 " "），trimEnd 会把它变成空字符串——hunk 声明的行数
   // 与实际内容不符，git apply 报 "corrupt patch"。
   // 这个坑很隐蔽：只有 hunk 尾部正好是空行时才触发。
-  chunks.push(rel.replace(/\n+$/, ""));
+  // Git 支持 hunk 内的空上下文写作空行，避免把它当成补丁文件的行尾空格。
+  const patch = t.file === "src/main.js" ? rel.replace(/^ $(?=\n[^\n])/gm, "") : rel;
+  chunks.push(patch.replace(/\n+$/, ""));
   const delta = updated.split("\n").length - original.split("\n").length;
   console.log(`OK  ${t.file}  (${delta >= 0 ? "+" : ""}${delta} 行)`);
 }

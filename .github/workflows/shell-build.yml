@@ -334,6 +334,11 @@ jobs:
         shell: bash
         run: node shell/scripts/verify-first-run.mjs "${{ matrix.out }}/resources/app" --expect zh-cn --port 9310
 
+      - name: 旧配置默认中文验收（真机）
+        if: matrix.name == 'windows' && needs.prepare.outputs.gulp == 'true'
+        shell: bash
+        run: node shell/scripts/verify-first-run.mjs "${{ matrix.out }}/resources/app" --legacy-locale --port 9311
+
       - name: 打包
         shell: bash
         run: |

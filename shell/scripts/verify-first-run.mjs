@@ -2,9 +2,10 @@
 /**
  * 对构建产物做「首启动」验收。
  *
- *   node shell/scripts/verify-first-run.mjs <应用根目录> [--expect zh-cn]
+ *   node shell/scripts/verify-first-run.mjs <应用根目录> [--expect zh-cn] [--legacy-locale]
  *
  * `--expect zh-cn`：要求界面必须是中文（壳产物用）
+ * `--legacy-locale`：使用没有 locale 的旧配置、失效的中文包路径和不完整缓存，验证升级启动。
  * 省略：只要求窗口能起来、扩展激活、主题生效（装到标准 VS Code 时用不上）
  *
  * ── 为什么必须真跑一次 ──
@@ -46,7 +47,9 @@ import { hasChineseLocaleTemplate, workspaceTrustDefault } from "./lib/shell-def
 const argv = process.argv.slice(2);
 const appDir = argv.find((a) => !a.startsWith("--"));
 const expectIdx = argv.indexOf("--expect");
-const expectLocale = expectIdx >= 0 ? argv[expectIdx + 1] : null;
+const legacyLocale = argv.includes("--legacy-locale");
+const expectLocale = legacyLocale ? "zh-cn" : expectIdx >= 0 ? argv[expectIdx + 1] : null;
+const expectStudio = Boolean(expectLocale);
 const portIdx = argv.indexOf("--port");
 const PORT = portIdx >= 0 ? Number(argv[portIdx + 1]) : 9310;
 
@@ -56,7 +59,7 @@ if (typeof WebSocket !== "function") {
 }
 
 if (!appDir) {
-  console.error("用法：verify-first-run.mjs <应用根目录> [--expect zh-cn] [--port 9310]");
+  console.error("用法：verify-first-run.mjs <应用根目录> [--expect zh-cn] [--legacy-locale] [--port 9310]");
   process.exit(2);
 }
 
@@ -95,7 +98,33 @@ if (expectLocale && (!hasBootstrap || !hasLocaleTpl)) {
 const portable = fs.mkdtempSync(path.join(os.tmpdir(), "np-firstrun-"));
 const argvFile = path.join(portable, "argv.json");
 const userData = path.join(portable, "user-data");
-log(`模拟首次安装：${portable}`);
+const languagePacksFile = path.join(userData, "languagepacks.json");
+let legacyCachePath;
+let installedChinesePackPath;
+const legacyArgv = Buffer.from([
+  "// 已有启动参数，作者没有配置界面语言",
+  "{",
+  '  "disable-hardware-acceleration": true,',
+  '  "enable-crash-reporter": false',
+  "}",
+  "",
+].join("\n"));
+if (legacyLocale) {
+  const template = JSON.parse(fs.readFileSync(path.join(appDir, "novelpad-languagepack.json"), "utf8"));
+  const { commit } = JSON.parse(fs.readFileSync(path.join(appDir, "product.json"), "utf8"));
+  const pack = template["zh-cn"];
+  installedChinesePackPath = path.resolve(appDir, pack.translations.vscode);
+  const staleTranslation = path.join(portable, "移走的旧安装", "main.i18n.json");
+  // 与当前产品语言包同一个缓存键，目录存在却缺少已经解包的中文资源。
+  legacyCachePath = path.join(userData, "clp", `${pack.hash}.zh-cn`, commit);
+  fs.writeFileSync(argvFile, legacyArgv);
+  fs.mkdirSync(legacyCachePath, { recursive: true });
+  fs.writeFileSync(languagePacksFile, JSON.stringify({
+    "zh-cn": { ...pack, translations: { vscode: staleTranslation } },
+  }));
+  fs.writeFileSync(path.join(path.dirname(legacyCachePath), "tcf.json"), JSON.stringify({ vscode: staleTranslation }));
+}
+log(`模拟${legacyLocale ? "升级后首次启动" : "首次安装"}：${portable}`);
 const workDir = process.env.NP_WORKSPACE || "";
 const startedAt = Date.now();
 const app = spawn(exe, [
@@ -161,21 +190,34 @@ function activationRecorded() {
  * ============================================================ */
 let info = null;
 let shot = null;
-const studioIsHome = (state) => state?.activeTab === "书房" && state?.firstSidebarView === "书房";
+const studioIsHome = (state) => state?.activeTab === "书房" &&
+  (workDir ? state?.firstSidebarView === "书房" : state?.welcomeReady === true);
 const studioFillsEditor = (state) => state?.studioFillsEditor === true && state?.editorTitleHeight === 0;
 if (page) {
   const ws = new WebSocket(page.webSocketDebuggerUrl);
   try {
     let id = 0;
     const pending = new Map();
+    const frames = new Map();
+    const targets = new Set();
     ws.addEventListener("message", (ev) => {
       const m = JSON.parse(ev.data);
+      // 书房由独立的 Webview 渲染。工作台的标签可能比其内容早数秒出现。
+      if (m.method === "Runtime.executionContextCreated" && m.params.context.auxData?.isDefault) {
+        const { id, origin } = m.params.context;
+        if (origin.startsWith("vscode-webview:")) frames.set([m.sessionId, id].join("/"), { id, session: m.sessionId });
+      } else if (m.method === "Runtime.executionContextDestroyed") {
+        frames.delete([m.sessionId, m.params.executionContextId].join("/"));
+      } else if (m.method === "Runtime.executionContextsCleared" || m.method === "Target.detachedFromTarget") {
+        const session = m.method === "Target.detachedFromTarget" ? m.params.sessionId : m.sessionId;
+        for (const [key, frame] of frames) if (frame.session === session) frames.delete(key);
+      }
       if (m.id && pending.has(m.id)) {
         pending.get(m.id)(m);
         pending.delete(m.id);
       }
     });
-    const send = (method, params = {}) =>
+    const send = (method, params = {}, sessionId) =>
       new Promise((res, reject) => {
         const i = ++id;
         const timer = setTimeout(() => {
@@ -186,7 +228,7 @@ if (page) {
           clearTimeout(timer);
           res(result);
         });
-        ws.send(JSON.stringify({ id: i, method, params }));
+        ws.send(JSON.stringify({ id: i, method, params, sessionId }));
       });
     await new Promise((resolve, reject) => {
       const deadline = setTimeout(() => reject(new Error("CDP WebSocket 连接超时")), 10000);
@@ -195,6 +237,29 @@ if (page) {
     });
     await send("Runtime.enable");
     await send("Page.enable");
+
+    async function welcomeReady() {
+      const { result } = await send("Target.getTargets");
+      for (const t of result?.targetInfos ?? []) {
+        if (t.type !== "iframe" || !t.url.startsWith("vscode-webview:") || targets.has(t.targetId)) continue;
+        const attached = await send("Target.attachToTarget", { targetId: t.targetId, flatten: true });
+        if (!attached.result?.sessionId) continue;
+        targets.add(t.targetId);
+        await send("Runtime.enable", {}, attached.result.sessionId);
+      }
+      const expression = `[["newProject","新建作品"],["openFolder","打开已有作品"]].every(([action, label]) => {
+        const el = document.querySelector('button[data-a="' + action + '"]');
+        if (!el || el.disabled || el.innerText.trim() !== label || typeof el.onclick !== "function") return false;
+        const box = el.getBoundingClientRect();
+        return box.width > 0 && box.height > 0 && box.top < innerHeight && box.bottom > 0 &&
+          el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+      })`;
+      for (const { id, session } of frames.values()) {
+        const r = await send("Runtime.evaluate", { expression, contextId: id, returnByValue: true }, session);
+        if (r.result?.result?.value === true) return true;
+      }
+      return false;
+    }
 
     // 注意：主题变量挂在 .monaco-workbench 上，不是 documentElement。
     // 读 :root 会拿到空字符串，看起来像「主题没生效」。
@@ -244,9 +309,11 @@ if (page) {
       const exception = r.result?.exceptionDetails;
       if (exception) throw new Error(exception.exception?.description ?? exception.text);
       info = r.result?.result?.value ?? null;
+      if (expectStudio && !workDir && info?.activeTab === "书房") info.welcomeReady = await welcomeReady();
       if (
         /novelpad-novelpad-themes/i.test(info?.workbenchClass ?? "") &&
-        (!expectLocale || (studioIsHome(info) && studioFillsEditor(info) && info.menus.length >= 2)) &&
+        (!expectStudio || (studioIsHome(info) && studioFillsEditor(info) && info.menus.length >= 2)) &&
+        (!legacyLocale || info.menuLabels.length >= 5) &&
         activationRecorded()
       ) break;
       await sleep(350);
@@ -261,15 +328,31 @@ if (page) {
   }
 }
 
-const argvOk = fs.existsSync(argvFile) && /"locale"\s*:\s*"zh-cn"/.test(fs.readFileSync(argvFile, "utf8"));
-const lpExists = fs.existsSync(path.join(userData, "languagepacks.json"));
+const actualArgv = fs.existsSync(argvFile) ? fs.readFileSync(argvFile) : null;
+const argvOk = legacyLocale ? actualArgv?.equals(legacyArgv) === true : /"locale"\s*:\s*"zh-cn"/.test(actualArgv?.toString() ?? "");
+const lpExists = fs.existsSync(languagePacksFile);
+let languagePackPathMatches = false;
+let actualChinesePackPath;
+if (legacyLocale && lpExists) {
+  try {
+    const configured = JSON.parse(fs.readFileSync(languagePacksFile, "utf8"));
+    actualChinesePackPath = configured["zh-cn"]?.translations?.vscode;
+    languagePackPathMatches = typeof actualChinesePackPath === "string" &&
+      path.relative(installedChinesePackPath, actualChinesePackPath) === "" && fs.existsSync(actualChinesePackPath);
+  } catch {
+    // 语言包配置无法解析时，由回归判据报告失败。
+  }
+}
 const clpExists = fs.existsSync(path.join(userData, "clp"));
+const regeneratedBundles = legacyCachePath && fs.existsSync(legacyCachePath)
+  ? fs.readdirSync(legacyCachePath).filter((name) => name.endsWith(".nls.json")).length
+  : 0;
 const activated = activationRecorded();
 console.log("\n=== 运行时证据 ===");
-console.log(JSON.stringify({ argvOk, lpExists, clpExists, activated, ...info }, null, 2));
+console.log(JSON.stringify({ argvOk, lpExists, actualChinesePackPath, clpExists, regeneratedBundles, activated, ...info }, null, 2));
 
 if (shot) {
-  const shotPath = path.join(os.tmpdir(), "novelpad-first-run.png");
+  const shotPath = path.join(os.tmpdir(), legacyLocale ? "novelpad-legacy-locale.png" : "novelpad-first-run.png");
   fs.writeFileSync(shotPath, shot);
   log(`截图 ${shotPath}`);
 }
@@ -303,18 +386,21 @@ checks.push([
 if (expectLocale) {
   const editorLocale = expectLocale.toLowerCase() === "zh-cn" ? "zh-hans" : expectLocale.toLowerCase();
   checks.push(
-    ["顶部菜单在首启动时可见", visibleMenus >= 2, `${visibleMenus} 项`],
-    ["稿件菜单已加载", menuLabels.some((label) => label.startsWith("稿件"))],
-    ["开发入口已移除", info?.hasDeveloperView === false && !menuLabels.some((label) => /^(运行|终端|Run|Terminal)(?:\s|[（(]|$)/i.test(label))],
-    ["argv.json 生成且 locale=zh-cn", argvOk],
+    [legacyLocale ? "已有 argv.json 逐字节保留" : "argv.json 生成且 locale=zh-cn", argvOk],
     ["languagepacks.json 生成", lpExists],
-    ["clp 缓存生成（真读了翻译）", clpExists],
     [
       `界面语言 = ${expectLocale}`,
-      info?.lang?.toLowerCase() === editorLocale && zh.length >= 5,
+      info?.lang?.toLowerCase() === editorLocale && zh.length >= 5 && zh.length === menuLabels.length &&
+        ["文件", "编辑", "查看"].every((label) => menuLabels.some((menu) => menu.startsWith(label))),
       `lang=${info?.lang}  中文菜单 ${zh.length}/${(info?.menuLabels ?? []).length}`,
     ],
   );
+  if (legacyLocale) {
+    checks.push(
+      ["旧语言包路径已修复为当前内置中文翻译", languagePackPathMatches, actualChinesePackPath],
+      ["不完整缓存已重新生成中文翻译", regeneratedBundles >= 2, `${regeneratedBundles} 个翻译包`],
+    );
+  }
 }
 
 checks.push(
@@ -323,9 +409,13 @@ checks.push(
   ["无受限模式横幅", info?.hasRestricted === false],
   ["主题生效（非默认深色）", /novelpad-novelpad-themes/i.test(info?.workbenchClass ?? ""), info?.editorBg ?? ""],
 );
-if (expectLocale) {
+if (expectStudio) {
   checks.push(
-    ["书房是默认首页和侧栏第一项", studioIsHome(info)],
+    ["顶部菜单在首启动时可见", visibleMenus >= 2, `${visibleMenus} 项`],
+    ["clp 缓存生成（真读了翻译）", clpExists],
+    ["稿件菜单已加载", menuLabels.some((label) => label.startsWith("稿件"))],
+    ["开发入口已移除", info?.hasDeveloperView === false && !menuLabels.some((label) => /^(运行|终端|Run|Terminal)(?:\s|[（(]|$)/i.test(label))],
+    [workDir ? "书房是默认首页和侧栏第一项" : "书房首页可见新建和打开作品按钮且已绑定操作", studioIsHome(info)],
     ["书房占满编辑区且无标题栏", studioFillsEditor(info)],
   );
 }
