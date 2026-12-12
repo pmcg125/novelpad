@@ -13,6 +13,7 @@
 |---|---|
 | 这个项目要做什么、为什么这么设计 | [PLAN.md](./PLAN.md) |
 | 现在做到哪一步了、什么能用什么不能用 | [STATUS.md](./STATUS.md) |
+| **本轮先改什么、怎样验证作者能日常使用** | [产品打磨计划](./PLAN-POLISH.md) |
 | 本地模型下载、索引和 Windows 验收 | [LOCAL-MODELS.md](./LOCAL-MODELS.md) |
 | 界面（皮肤/排版/书房）怎么设计的 | [PLAN-UI.md](./PLAN-UI.md) |
 | 版本管理（时间线/批注/分支/托管）怎么设计的 | [PLAN-VERSIONING.md](./PLAN-VERSIONING.md) |
@@ -29,6 +30,7 @@
 | 要改的东西 | 文件 |
 |---|---|
 | 产品定位、里程碑 | `docs/PLAN.md` |
+| 打磨优先级、完成标准和 Windows 整包验收 | [PLAN-POLISH.md](./PLAN-POLISH.md) |
 | 界面分层、书房 | `docs/PLAN-UI.md` |
 | git 后端、快照、diff、合并 | `docs/PLAN-VERSIONING.md` |
 | 主题色（**唯一正确改法**） | `packages/theme/scripts/build.mjs` |
@@ -76,7 +78,7 @@
 | `verify-defaults.mjs` | configurationDefaults 合法性 + 受限模式能力 | 是 |
 | `check-css.mjs` | 皮肤选择器在上游真实存在 | **是**（需上游源码） |
 | `check-fonts.mjs` / `check-font-coverage.mjs` | 字体分片完整性 / 字形覆盖 | 是 |
-| `verify-first-run.mjs` | **真机首启动验收**（9 项 CDP 判据） | 是 |
+| `verify-first-run.mjs` | 全新与旧配置启动、中文菜单、首屏配色、书房入口及操作绑定 | 是 |
 | `verify-chat-html.mjs` | Copilot 聊天面板 webview 的 HTML 语法 + 消息协议 | 是 |
 | `check-novel-git.mjs` | 产品名 Novel git 一致性（旧名残留 / 写法 / 界面可见） | 是 |
 | `check-novel-git-selftest.mjs` | 上面那个的判据自检（7 例，含改回重绿） | 是 |

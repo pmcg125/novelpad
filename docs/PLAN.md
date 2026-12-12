@@ -266,9 +266,4 @@ foreshadows: [{ id: fs-umbrella, due: 12 }]
 
 ## 10. 下一步行动
 
-1. 初始化 pnpm monorepo，搭 `packages/core` + `packages/extension` + `packages/cli` 骨架
-2. `core/parser`：frontmatter + 章节模型 + vitest
-3. `examples/demo-novel`：一部 3~5 章的示例作品
-4. `core/exporter`：TXT / DOCX 导出 + CLI 命令
-5. 扩展：树视图 + 补全 / 悬浮，F5 调试通过
-6. 同步准备 `shell/scripts/fetch-upstream.ps1`（源码拉取脚本），M6 时启用
+当前阶段按 [Windows 产品打磨计划](./PLAN-POLISH.md) 推进。暂缓新增功能，先让作者在中文环境下完成建书、写正文、维护角色、保存和跨重启续写。长期里程碑见第 7 节，当前进展见 [项目现状](./STATUS.md)。
