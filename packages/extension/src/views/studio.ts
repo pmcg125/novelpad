@@ -120,7 +120,7 @@ export function maybeOpenStudio(context: vscode.ExtensionContext, store: Project
   setTimeout(() => {
     if (hasVisibleEditor()) return;
     openStudio(context, store);
-    void vscode.commands.executeCommand("novelpad.studioHome.focus", { preserveFocus: true });
+    if (store.project) void vscode.commands.executeCommand("novelpad.studioHome.focus", { preserveFocus: true });
   }, 700);
 }
 
@@ -543,18 +543,27 @@ body {
 .resume .btn.primary { font-size: 13px; padding: 10px 18px; }
 .resume .acts { margin-top: 0; }
 
-.start-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 30px; }
-.start-option, .index-card, .quick-start {
+.sheet:has(.welcome) { max-width: 930px; padding-top: clamp(18px, 4vh, 42px); }
+.welcome-close { display: flex; justify-content: flex-end; }
+.welcome {
+  display: grid; grid-template-columns: minmax(300px, 1fr) 1.08fr;
+  align-items: center; gap: 4%; padding: clamp(30px, 8vh, 96px) 0 42px;
+}
+.welcome:last-child { min-height: 65vh; }
+.welcome h1 { font: 600 clamp(32px, 4.5vw, 46px)/1.35 var(--serif); letter-spacing: .06em; }
+.welcome p { color: var(--muted); font-size: 14px; line-height: 1.9; margin: 14px 0 26px; }
+.welcome .btn { padding: 10px 19px; font-size: 14px; }
+.welcome .acts { gap: 12px; }
+.landscape { display: block; width: 100%; color: var(--accent); }
+.index-card, .quick-start {
   padding: 16px 18px; border: 1px solid var(--border); border-radius: 6px;
 }
-.start-option { background: var(--panel); }
-.start-option p, .index-card p, .quick-start p { color: var(--muted); line-height: 1.55; margin-top: 6px; }
-.start-option .btn { margin-top: 14px; }
+.index-card p, .quick-start p { color: var(--muted); line-height: 1.55; margin-top: 6px; }
 .index-card {
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
   gap: 10px 16px; margin-bottom: 14px;
 }
-.index-card h2, .start-option h2 { font-size: 15px; font-weight: 600; }
+.index-card h2 { font-size: 15px; font-weight: 600; }
 .index-card .index-status { color: var(--fg); margin-top: 4px; }
 .quick-start { margin-bottom: 28px; }
 .quick-start summary { cursor: pointer; width: fit-content; font-weight: 600; }
@@ -650,7 +659,9 @@ body.dark .top h1 { font-weight: 650; }
 
 @media (max-width: 620px) {
   .duo { grid-template-columns: 1fr; }
-  .start-grid { grid-template-columns: 1fr; }
+  .welcome { grid-template-columns: 1fr; gap: 22px; padding-top: 8px; }
+  .landscape { grid-row: 1; width: min(80%, 280px); max-height: 30vh; justify-self: center; }
+  .welcome .btn { padding: 10px 14px; }
   .top h1 { font-size: 24px; }
 }
 </style></head>
@@ -842,27 +853,42 @@ function render() {
 
 function renderWelcome(d) {
   $("#root").innerHTML = \`
-    <div class="top">
+    <div class="welcome-close"><button class="btn quiet" data-a="close">关闭书房</button></div>
+    <section class="welcome" aria-labelledby="welcome-title">
       <div>
-        <h1>开始写作</h1>
+        <h1 id="welcome-title">我的书房</h1>
+        <p>给新书起个名字，开始写第一章。<br>也可以打开已有的作品文件夹，接着写。</p>
+        <div class="acts">
+          <button class="btn primary" data-a="newProject">新建作品</button>
+          <button class="btn" data-a="openFolder">打开已有作品</button>
+        </div>
       </div>
-      <button class="btn quiet" data-a="close">关闭书房</button>
-    </div>
-    <div class="start-grid">
-      <section class="start-option" aria-label="从空白开始">
-        <h2>从空白开始</h2>
-        <p>选一个文件夹，给作品起名字，就能开始写第一章。</p>
-        <button class="btn primary" data-a="newProject">新建作品</button>
-      </section>
-      <section class="start-option" aria-label="继续已有作品">
-        <h2>继续已有作品</h2>
-        <p>选择原来的 NovelPad 作品文件夹，章节和设定会一起载入。</p>
-        <button class="btn" data-a="openFolder">打开已有作品</button>
-      </section>
-    </div>
+      <svg class="landscape" viewBox="0 0 420 300" fill="currentColor" aria-hidden="true">
+        <defs>
+          <linearGradient id="mist" x1="0" x2="0" y1="0" y2="1">
+            <stop stop-color="currentColor" stop-opacity=".68"/>
+            <stop offset="1" stop-color="currentColor" stop-opacity="0"/>
+          </linearGradient>
+        </defs>
+        <circle cx="264" cy="82" r="32" fill="#d58a60" opacity=".86"/>
+        <g fill="url(#mist)">
+          <path opacity=".46" d="M37 180 85 144 99 143 163 78 170 81 180 73 202 103 216 110 240 139 270 106 284 96 295 102 321 88 359 134 396 146V200H37Z"/>
+          <path opacity=".83" d="M104 203 174 145 185 144 222 104 233 112 248 131 261 137 282 160 296 151 315 128 334 120 344 104 359 95 382 127 402 137V207Z"/>
+          <path d="M6 191 36 173 51 149 64 145 83 112 104 101 118 118 124 120 153 157 166 157 191 177 247 196 326 207H6Z"/>
+        </g>
+        <path opacity=".68" d="M14 207q42-3 63-25l11 6 16-9 12 3 12 12 48 13zM246 198q66-6 86-24l8 3 19-16 29 18 26 15z"/>
+        <g stroke="currentColor" fill="none" stroke-linecap="round">
+          <path opacity=".5" d="M24 213h89m-38 6h78m124-16h93m-73 7h30M151 258h81m-50 6h31m36-37h53M94 234h31"/>
+          <path d="M86 191v-42m-11 14 11-10 10 10m-24 10 14-12 13 12m-30 10 17-13 16 13m-43 11v-23m-8 12 8-8 8 8m-19 8 11-9 10 8" stroke-width="2"/>
+          <path d="M188 49q9 0 13 6 1-7 11-11m-59 13q6 0 9 4 1-5 8-7m43 19q5 0 9 4 1-5 7-7" stroke-width="1.6"/>
+          <path d="M199 239v-40m-23 39q19 8 48-1m-45-1 19-32-3 30z" stroke-width="1.6"/>
+        </g>
+        <path d="M169 236q29 8 61-1l-10 10h-38zM202 205l15 26-15 2z"/>
+      </svg>
+    </section>
     \${d.recent.length ? \`
-    <div class="sec" style="margin-top:46px">
-      <div class="h"><span class="t">最近</span></div>
+    <div class="sec">
+      <div class="h"><span class="t">最近作品</span></div>
       <div class="cards">
         \${d.recent.map((r) => \`
           <button class="card \${r.exists ? "" : "gone"}" data-recent="\${esc(r.path)}">
