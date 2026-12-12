@@ -38,6 +38,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { extractZip } from "./lib/zip.mjs";
 import { validateExtensionManifest } from "./lib/manifest.mjs";
+import { fillChineseTranslations } from "./lib/zh-cn-1.85.mjs";
 
 const args = process.argv.slice(2);
 const appDir = args[0];
@@ -107,6 +108,23 @@ for (const t of pack.translations) {
   // 存「相对 app 根」的路径，运行时再补前缀。写绝对路径的话，
   // 用户把软件装到别的盘就全失效（而且只是静默变英文）。
   translations[t.id] = `extensions/${dirName}/${rel.replace(/\\/g, "/")}`;
+}
+
+// 仅补齐锁定版本的简体中文包。主进程按扩展 ID 和版本缓存翻译，字典改变时
+// 必须让磁盘清单与模板共同切换版本，否则工作台下次扫描会恢复旧的缓存键。
+if (locale === "zh-cn" && manifest.publisher === "MS-CEINTL" &&
+    manifest.name === "vscode-language-pack-zh-hans" && manifest.version === "1.85.0") {
+  const file = path.join(appDir, translations.vscode);
+  const dictionary = JSON.parse(fs.readFileSync(file, "utf8"));
+  const added = fillChineseTranslations(dictionary.contents);
+  if (added) {
+    const data = JSON.stringify(dictionary) + "\n";
+    const digest = crypto.createHash("sha256").update(data).digest("hex").slice(0, 12);
+    manifest.version += `-novelpad.r${digest}`;
+    fs.writeFileSync(file, data);
+    fs.writeFileSync(path.join(dest, "package.json"), JSON.stringify(manifest, null, 2) + "\n");
+    log(`已补齐 ${added} 条中文翻译`);
+  }
 }
 
 // hash 必须与上游 LanguagePacksCache.updateHash 一致：
