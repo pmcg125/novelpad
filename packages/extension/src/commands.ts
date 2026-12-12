@@ -6,6 +6,7 @@ import { exportDocx, exportTxt, resolveProfile } from "@novelpad/core";
 import type { ProjectStore } from "./store";
 import type { Linter } from "./features/linter";
 import { chapterStatusLabel, type ChaptersProvider } from "./views/chapters";
+import { registerWordStats } from "./views/word-stats";
 import type { EntitiesProvider } from "./views/entities";
 import { chapterTemplate } from "./templates";
 import { availableChapterOrder, writeNewChapter } from "./chapter-files";
@@ -180,34 +181,7 @@ export function registerCommands(
     });
   });
 
-  cmd("novelpad.stats", async () => {
-    const project = store.project;
-    if (!project) return void vscode.window.showWarningMessage("请先打开一个作品");
-    const total = project.chapters.reduce((s, c) => s + c.wordCount, 0);
-    const byStatus = new Map<string, number>();
-    for (const c of project.chapters) {
-      const s = c.frontmatter.status ?? "draft";
-      byStatus.set(s, (byStatus.get(s) ?? 0) + c.wordCount);
-    }
-    const lines = [
-      `# 《${project.config.title}》`,
-      "",
-      `章节 ${project.chapters.length} · 总字数 **${total.toLocaleString()}**`,
-      "",
-      "| 章节 | 字数 | 状态 |",
-      "|---|---:|---|",
-      ...project.chapters.map((c) => `| ${c.frontmatter.title} | ${c.wordCount.toLocaleString()} | ${c.frontmatter.status ?? "draft"} |`),
-      "",
-      [...byStatus.entries()].map(([k, v]) => `- ${k}：${v.toLocaleString()} 字`).join("\n"),
-    ];
-    const panel = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 90);
-    panel.text = `$(book) ${total.toLocaleString()} 字`;
-    panel.tooltip = "NovelPad 总字数";
-    panel.show();
-    d.push(panel);
-    const doc = await vscode.workspace.openTextDocument({ language: "markdown", content: lines.join("\n") });
-    await vscode.window.showTextDocument(doc, { preview: true });
-  });
+  d.push(registerWordStats(store));
 
   cmd("novelpad.refresh", async () => {
     await store.refresh();
