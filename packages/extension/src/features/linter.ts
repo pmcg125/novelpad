@@ -2,8 +2,9 @@
  * 诊断：lint 结果 → Problems 面板
  */
 import * as vscode from "vscode";
+import { bodyUri } from "./manuscript";
 import type { Project } from "@novelpad/core";
-import { lintProject, type Diagnostic } from "@novelpad/core";
+import { lintProject, manuscriptHeading, type Diagnostic } from "@novelpad/core";
 import type { ProjectStore } from "../store";
 
 const SEVERITY: Record<Diagnostic["severity"], vscode.DiagnosticSeverity> = {
@@ -24,10 +25,14 @@ export class Linter implements vscode.Disposable {
     if (!p) return [];
     const diags = lintProject(p, { rules: p.config.rules });
     const byFile = new Map<string, vscode.Diagnostic[]>();
+    const chapters = new Map(p.chapters.map(c => [c.relativePath, c]));
     for (const d of diags) {
-      const uri = vscode.Uri.joinPath(vscode.Uri.file(p.root), ...d.file.split("/"));
+      const chapter = chapters.get(d.file);
+      const uri = chapter ? bodyUri(chapter.path) : vscode.Uri.joinPath(vscode.Uri.file(p.root), ...d.file.split("/"));
       // 折叠为 [line, line] 单行范围；有 column 时定位到列
-      const line = Math.max(0, d.line - 1);
+      // 规则按去掉 YAML 的内容计行，正文视图还会折叠与章名相同的标题。
+      const hidden = chapter ? manuscriptHeading(chapter.content, chapter.frontmatter.title).split("\n").length - 1 : 0;
+      const line = Math.max(0, d.line - 1 - hidden);
       const col = Math.max(0, (d.column ?? 1) - 1);
       const len = Math.max(1, guessLength(d.message));
       const range = new vscode.Range(line, col, line, col + len);

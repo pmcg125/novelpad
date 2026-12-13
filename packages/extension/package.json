@@ -23,6 +23,7 @@
   "icon": "assets/icon.png",
   "main": "./dist/extension.js",
   "activationEvents": [
+    "onFileSystem:novelpad-body",
     "workspaceContains:.novelpad",
     "workspaceContains:chapters",
     "onStartupFinished"
@@ -116,6 +117,21 @@
       }
     ],
     "commands": [
+      {
+        "command": "novelpad.editChapter",
+        "title": "NovelPad: 编辑章节属性",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "novelpad.viewSource",
+        "title": "NovelPad: 查看原文件",
+        "icon": "$(file-text)"
+      },
+      {
+        "command": "novelpad.recoverDraft",
+        "title": "NovelPad: 恢复正文草稿",
+        "icon": "$(history)"
+      },
       {
         "command": "novelpad.initProject",
         "title": "NovelPad: 新建作品",
@@ -452,6 +468,16 @@
     "menus": {
       "editor/title": [
         {
+          "command": "novelpad.editChapter",
+          "when": "resourceScheme == novelpad-body",
+          "group": "navigation@9"
+        },
+        {
+          "command": "novelpad.viewSource",
+          "when": "resourceScheme == novelpad-body",
+          "group": "1_writing"
+        },
+        {
           "command": "novelpad.jumpChapter",
           "when": "resourceLangId == markdown && novelpad.hasChapters",
           "group": "navigation@10"
@@ -551,6 +577,16 @@
       ],
       "view/item/context": [
         {
+          "command": "novelpad.editChapter",
+          "when": "view == novelpad.chapters && viewItem == chapter",
+          "group": "inline@1"
+        },
+        {
+          "command": "novelpad.viewSource",
+          "when": "viewItem == chapter || viewItem == entity",
+          "group": "1_actions"
+        },
+        {
           "command": "novelpad.newChapter",
           "when": "view == novelpad.chapters",
           "group": "inline"
@@ -634,6 +670,16 @@
       ],
       "editor/context": [
         {
+          "command": "novelpad.editChapter",
+          "when": "resourceScheme == novelpad-body",
+          "group": "novelpad@0"
+        },
+        {
+          "command": "novelpad.viewSource",
+          "when": "resourceScheme == novelpad-body",
+          "group": "novelpad@5"
+        },
+        {
           "command": "novelpad.copilot.askAbout",
           "when": "editorLangId == markdown && editorHasSelection",
           "group": "novelpad@3"
@@ -679,6 +725,8 @@
       "editor.scrollbar.verticalScrollbarSize": 10,
       "editor.scrollbar.horizontalScrollbarSize": 10,
       "workbench.startupEditor": "none",
+      "workbench.tips.enabled": false,
+      "workbench.editor.empty.hint": "hidden",
       "workbench.editor.showTabs": "single",
       "workbench.editor.tabSizing": "shrink",
       "workbench.tree.indent": 14,
@@ -718,6 +766,12 @@
     "configuration": {
       "title": "NovelPad",
       "properties": {
+        "novelpad.autoSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "停笔约一秒半后自动保存正文。关闭后仍保留本机恢复草稿，按 Ctrl+S 可手动保存。",
+          "scope": "window"
+        },
         "novelpad.exportProfile": {
           "type": "string",
           "enum": [

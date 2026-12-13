@@ -10,8 +10,10 @@
  *       4. 关窗 / 切章时补一版，不丢最后几分钟
  *   - 所有 git 操作串行排队：并发 `git add` 会抢 index.lock。
  */
+import { BODY, bodyUri, openDocument } from "./manuscript";
 import * as vscode from "vscode";
 import {
+  splitManuscript,
   autoSnapshot,
   describeUndo,
   ensureRepo,
@@ -330,16 +332,25 @@ export class VersionManager implements vscode.Disposable {
 
     // 用编辑器改而不是直接写文件：作者可能正开着这一章，
     // 直接写磁盘会让他的编辑器变成「磁盘已变」状态，撤销栈也断了。
-    const doc = await vscode.workspace.openTextDocument(uri);
+    const chapter = this.store.project?.chapters.find(c => c.relativePath === file);
+    if (openDocument(uri.fsPath, "file")?.isDirty || openDocument(uri.fsPath, BODY)?.isDirty)
+      return { ok: false, message: "当前章节有未保存的编辑，请先保存。" };
+    const title = chapter?.frontmatter.title;
+    const before = title ? splitManuscript(currentText, title) : { prefix: "", body: currentText };
+    const after = title ? splitManuscript(plan.text, title) : { prefix: "", body: plan.text };
+    if (before.prefix !== after.prefix) return { ok: false, message: "此次撤销会影响章节属性，请先查看版本差异。" };
+    const doc = await vscode.workspace.openTextDocument(title ? bodyUri(uri.fsPath) : uri);
     const editor = await vscode.window.showTextDocument(doc, { preview: false });
+    if (doc.isDirty || doc.getText().replace(/\r\n/g, "\n") !== before.body.replace(/\r\n/g, "\n"))
+      return { ok: false, message: "章节已发生变化，请核对后重试。" };
     const full = new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length));
-    const ok = await editor.edit((eb) => eb.replace(full, plan.text), {
+    const ok = await editor.edit((eb) => eb.replace(full, after.body), {
       undoStopBefore: true,
       undoStopAfter: true,
     });
     if (!ok) return { ok: false, message: "改动被编辑器拒绝，可能文件正被占用" };
 
-    await doc.save();
+    if (!await doc.save()) return { ok: false, message: "正文保存失败，请检查原稿。" };
 
     // 打完这版再返回：时间线上立刻能看到「撤销」这个动作
     await this.flush("manual");

@@ -5,7 +5,7 @@ import * as vscode from "vscode";
 import type { Entity } from "@novelpad/core";
 import type { ProjectStore } from "../store";
 
-const MD = { language: "markdown", scheme: "file" } as const;
+const MD = ["file", "novelpad-body"].map(scheme => ({ language: "markdown", scheme }));
 
 export function registerLanguageFeatures(store: ProjectStore): vscode.Disposable[] {
   const disposables: vscode.Disposable[] = [];
@@ -91,7 +91,9 @@ export function registerLanguageFeatures(store: ProjectStore): vscode.Disposable
           const start = document.positionAt(m.index ?? 0);
           const end = document.positionAt((m.index ?? 0) + m[0].length);
           const link = new vscode.DocumentLink(new vscode.Range(start, end));
-          link.target = vscode.Uri.file(e.path);
+          link.target = e.kind === "character"
+            ? vscode.Uri.parse("command:novelpad.openEntity?" + encodeURIComponent(JSON.stringify([{ path: e.path }])))
+            : vscode.Uri.file(e.path);
           links.push(link);
         }
         return links;

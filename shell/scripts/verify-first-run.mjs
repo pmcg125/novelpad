@@ -189,6 +189,7 @@ function activationRecorded() {
  * 界面层证据
  * ============================================================ */
 let info = null;
+let sawEditorTips = false;
 let shot = null;
 const studioIsHome = (state) => state?.activeTab === "书房" &&
   (workDir ? state?.firstSidebarView === "书房" : state?.welcomeReady === true);
@@ -281,6 +282,7 @@ if (page) {
       "  }).map(e => e.textContent.trim()).filter(Boolean);",
       "  return {",
       "    lang: document.documentElement.lang,",
+      "    editorTips: [...document.querySelectorAll('.editor-group-watermark, .editor-group-watermark-wrapper, .activitybar .codicon-source-control-view-icon')].some(e => e.clientWidth > 0 && e.clientHeight > 0 && e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})),",
       "    menus,",
       "    menuLabels: menuButtons.map(e => e.getAttribute('aria-label') || e.textContent.trim()).filter(Boolean),",
       "    hasDeveloperView: [...document.querySelectorAll('.activitybar .action-label')].some(e => /^(运行和调试|运行与调试|测试|远程资源管理器|Run and Debug|Testing|Remote Explorer)(?:\\s|$)/i.test(e.getAttribute('aria-label') || '')),",
@@ -309,6 +311,7 @@ if (page) {
       const exception = r.result?.exceptionDetails;
       if (exception) throw new Error(exception.exception?.description ?? exception.text);
       info = r.result?.result?.value ?? null;
+      sawEditorTips ||= info?.editorTips === true;
       if (expectStudio && !workDir && info?.activeTab === "书房") info.welcomeReady = await welcomeReady();
       if (
         /novelpad-novelpad-themes/i.test(info?.workbenchClass ?? "") &&
@@ -413,6 +416,7 @@ if (expectStudio) {
   checks.push(
     ["顶部菜单在首启动时可见", visibleMenus >= 2, `${visibleMenus} 项`],
     ["clp 缓存生成（真读了翻译）", clpExists],
+    ["启动采样未出现通用编辑器快捷键或源码管理入口", info?.editorTips === false && !sawEditorTips],
     ["稿件菜单已加载", menuLabels.some((label) => label.startsWith("稿件"))],
     ["开发入口已移除", info?.hasDeveloperView === false && !menuLabels.some((label) => /^(运行|终端|Run|Terminal)(?:\s|[（(]|$)/i.test(label))],
     [workDir ? "书房是默认首页和侧栏第一项" : "书房首页可见新建和打开作品按钮且已绑定操作", studioIsHome(info)],

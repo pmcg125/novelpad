@@ -62,7 +62,7 @@ export class EditActions implements vscode.Disposable {
         return actions;
       },
     };
-    return vscode.languages.registerCodeActionsProvider({ language: "markdown", scheme: "file" }, provided, {
+    return vscode.languages.registerCodeActionsProvider(["file","novelpad-body"].map(scheme => ({ language: "markdown", scheme })), provided, {
       providedCodeActionKinds: [vscode.CodeActionKind.RefactorRewrite],
     });
   }

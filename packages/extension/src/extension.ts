@@ -3,6 +3,8 @@
  */
 import * as vscode from "vscode";
 import { execFileSync } from "node:child_process";
+import { Manuscripts, BODY, sameFile } from "./features/manuscript";
+import { Details } from "./views/details";
 import { ProjectStore } from "./store";
 import { chapterStatusLabel, ChaptersProvider } from "./views/chapters";
 import { EntitiesProvider } from "./views/entities";
@@ -34,6 +36,9 @@ import {
 
 export function activate(context: vscode.ExtensionContext): void {
   const store = new ProjectStore();
+  const manuscripts = new Manuscripts(store, context);
+  const details = new Details(store, manuscripts);
+  context.subscriptions.push(manuscripts, details);
   const chapters = new ChaptersProvider(store);
   const entities = new EntitiesProvider(store);
 
@@ -52,7 +57,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.window.createTreeView("novelpad.chapters", { treeDataProvider: chapters }),
     vscode.window.createTreeView("novelpad.entities", { treeDataProvider: entities }),
     ...registerLanguageFeatures(store),
-    ...registerCommands(store, linter, chapters, entities),
+    ...registerCommands(store, linter, chapters, entities, details),
     ...registerFocusMode(),
   );
 
@@ -64,12 +69,8 @@ export function activate(context: vscode.ExtensionContext): void {
 
   // Novel Copilot
   const copilot = registerCopilot(context, store, version);
-  registerCopilotChat(store, context);
-  context.subscriptions.push(
-    vscode.commands.registerCommand("novelpad.copilot.openChat", () =>
-      vscode.commands.executeCommand("novelpad.copilot.chat.focus"),
-    ),
-  );
+  registerCopilotChat(store, context, version);
+  context.subscriptions.push(vscode.commands.registerCommand("novelpad.characterDraft", (draft: string) => details.open({ draft })));
 
   // RAG + 决策模型（注入 Copilot）
   registerRagAndDecision(context, store, copilot.continuation);
@@ -242,8 +243,9 @@ export function activate(context: vscode.ExtensionContext): void {
       closeStudio();
     }),
     vscode.window.onDidChangeTextEditorSelection(({ textEditor, kind }) => {
-      // VS Code 把打开章节后的程序化定位也归为 Command。只记住作者主动放下的光标。
-      if (kind === vscode.TextEditorSelectionChangeKind.Keyboard || kind === vscode.TextEditorSelectionChangeKind.Mouse) {
+      // 插入、撤销、跳转也会移动光标。只忽略宿主打开文档时的自动归零。
+      const { line, character } = textEditor.selection.active;
+      if (line || character || kind === vscode.TextEditorSelectionChangeKind.Keyboard || kind === vscode.TextEditorSelectionChangeKind.Mouse) {
         rememberStudioPosition(context, store, textEditor);
       }
     }),
@@ -315,8 +317,8 @@ export function activate(context: vscode.ExtensionContext): void {
     }
     const total = store.project.chapters.reduce((s, c) => s + c.wordCount, 0);
     const doc = vscode.window.activeTextEditor?.document;
-    const ch = doc ? store.project.chapters.find((c) => c.path === doc.uri.fsPath) : undefined;
-    status.text = ch ? `$(book) 本章 ${ch.wordCount.toLocaleString()} 字` : `$(book) 全书 ${total.toLocaleString()} 字`;
+    const ch = doc ? store.project.chapters.find((c) => sameFile(c.path, doc.uri.fsPath)) : undefined;
+    status.text = ch ? `$(book) ${doc?.uri.scheme === BODY ? ch.frontmatter.title.replace(/\$\(/g, "（") + " · " : ""}本章 ${ch.wordCount.toLocaleString()} 字` : `$(book) 全书 ${total.toLocaleString()} 字`;
     status.tooltip = ch
       ? `${ch.frontmatter.title} · ${chapterStatusLabel(ch.frontmatter.status)}\n本章 ${ch.wordCount.toLocaleString()} 字 · 全书 ${total.toLocaleString()} 字\n点击查看字数明细`
       : `《${store.project.config.title}》共 ${total.toLocaleString()} 字\n点击查看字数明细`;

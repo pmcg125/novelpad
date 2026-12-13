@@ -169,7 +169,10 @@ export class LocalModels implements vscode.Disposable {
         });
         return true;
       } catch (error) {
-        if (request.signal.aborted) return false;
+        if (request.signal.aborted) {
+          if (!this.lifetime.signal.aborted) void vscode.window.showInformationMessage("已取消下载，当前模型和作品索引保持不变。");
+          return false;
+        }
         throw error;
       } finally {
         this.lifetime.signal.removeEventListener("abort", cancel);

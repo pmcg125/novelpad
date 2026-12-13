@@ -76,7 +76,15 @@ async function onMessage(store: ProjectStore, msg: { type: string; [k: string]: 
   if (msg.type === "open" && typeof msg.file === "string") {
     const root = store.root;
     if (!root) return;
-    const uri = vscode.Uri.joinPath(root, ...msg.file.split("/"));
+    const character = store.project?.entities.find(e => e.kind === "character" && e.relativePath === msg.file);
+    if (character) {
+      await vscode.commands.executeCommand("novelpad.openEntity", character);
+      return;
+    }
+    const chapter = store.project?.chapters.find(c => c.relativePath === msg.file);
+    if (!chapter && !store.project?.entities.some(e => e.relativePath === msg.file)) return;
+    const uri = chapter ? vscode.Uri.file(chapter.path).with({ scheme: "novelpad-body" })
+      : vscode.Uri.joinPath(root, ...msg.file.split("/"));
     const doc = await vscode.workspace.openTextDocument(uri);
     const editor = await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.One });
     if (typeof msg.section === "string" && msg.section) {

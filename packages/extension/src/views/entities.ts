@@ -15,9 +15,9 @@ const GROUPS: { kind: EntityKind; label: string; icon: string }[] = [
 
 const ROLE_LABEL: Record<string, string> = {
   protagonist: "主角",
-  antagonist: "对手",
-  supporting: "次要",
-  minor: "路人",
+  antagonist: "反派",
+  supporting: "配角",
+  minor: "次要角色",
 };
 
 export class EntitiesProvider implements vscode.TreeDataProvider<Node> {

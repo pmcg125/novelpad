@@ -1,6 +1,7 @@
 /**
  * RAG + 决策 统一注册
  */
+import { bodyUri } from "../features/manuscript";
 import * as vscode from "vscode";
 import { RagManager } from "../rag/manager";
 import { DecisionFeature } from "./feature";
@@ -86,7 +87,10 @@ export function registerRagAndDecision(
         const root = store.root;
         if (!root || store.project?.root !== projectRoot) return;
         const uri = vscode.Uri.joinPath(root, ...pick.meta.file.split("/"));
-        const doc = await vscode.workspace.openTextDocument(uri);
+        const entity = store.project?.entities.find(e => e.relativePath === pick.meta.file);
+        if (entity) return vscode.commands.executeCommand("novelpad.openEntity", entity);
+        const chapter = store.project?.chapters.find(c => c.relativePath === pick.meta.file);
+        const doc = await vscode.workspace.openTextDocument(chapter ? bodyUri(chapter.path) : uri);
         const editor = await vscode.window.showTextDocument(doc);
         // 尝试定位 section 标题
         const sec = (pick.meta as { section?: string }).section;

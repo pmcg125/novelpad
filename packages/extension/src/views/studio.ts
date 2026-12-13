@@ -13,7 +13,8 @@
  */
 import * as vscode from "vscode";
 import fs from "node:fs";
-import { groupByDay, loadIndex } from "@novelpad/core";
+import path from "node:path";
+import { groupByDay, loadIndex, isNovelPadProject, loadConfig } from "@novelpad/core";
 import type { ProjectStore } from "../store";
 import type { RagIndexStatus } from "../rag/manager";
 import {
@@ -33,7 +34,7 @@ const RECENT_MAX = 6;
 const QUICK_START_KEY = "novelpad.studio.quickStartOpen";
 const POSITION_WRITE_DELAY_MS = 500;
 
-let pendingPosition: { state: vscode.Memento; key: string; position: ChapterPosition } | undefined;
+let pendingPosition: { context: vscode.ExtensionContext; root: string; chapter: string; state: vscode.Memento; key: string; position: ChapterPosition } | undefined;
 let positionWriteTimer: NodeJS.Timeout | undefined;
 
 function recentChapterKey(root: string): string {
@@ -41,12 +42,12 @@ function recentChapterKey(root: string): string {
 }
 
 function chapterPositionKey(root: string, relativePath: string): string {
-  return `novelpad.chapterPosition:${JSON.stringify([root, relativePath])}`;
+  return `novelpad.bodyPosition:${JSON.stringify([root, relativePath])}`;
 }
 
 function chapterForEditor(store: ProjectStore, editor: vscode.TextEditor | undefined) {
   const uri = editor?.document.uri;
-  if (uri?.scheme !== "file") return;
+  if (uri?.scheme !== "novelpad-body") return;
   return store.project?.chapters.find((chapter) => samePath(chapter.path, uri.fsPath));
 }
 
@@ -55,6 +56,14 @@ export function recordStudioChapter(context: vscode.ExtensionContext, store: Pro
   const chapter = chapterForEditor(store, editor);
   if (!root || !chapter) return;
   const key = recentChapterKey(root);
+  const shelf = readRecent(context);
+  const old = shelf.find(r => samePath(r.path, root));
+  if (store.project && (!old || old.path !== shelf[0]?.path || old.chapterPath !== chapter.relativePath || old.chapter !== chapter.frontmatter.title)) {
+    const current = { ...old, title: store.project.config.title, path: root, exists: true,
+      chapter: chapter.frontmatter.title, chapterPath: chapter.relativePath,
+      position: readStudioPosition(context.workspaceState, chapterPositionKey(root, chapter.relativePath)) };
+    void writeRecent(context, [current, ...shelf.filter(r => !samePath(r.path, root))].slice(0, RECENT_MAX));
+  }
   if (context.workspaceState.get(key) !== chapter.relativePath) {
     void context.workspaceState.update(key, chapter.relativePath);
   }
@@ -78,7 +87,7 @@ export function rememberStudioPosition(context: vscode.ExtensionContext, store: 
 
   if (pendingPosition && pendingPosition.key !== key) void flushStudioPosition();
   if (positionWriteTimer) clearTimeout(positionWriteTimer);
-  pendingPosition = { state, key, position };
+  pendingPosition = { context, root, chapter: chapter.relativePath, state: context.workspaceState, key, position };
   positionWriteTimer = setTimeout(() => void flushStudioPosition(), POSITION_WRITE_DELAY_MS);
 }
 
@@ -89,7 +98,11 @@ export async function flushStudioPosition(): Promise<void> {
   pendingPosition = undefined;
   if (!pending) return;
   try {
-    await pending.state.update(pending.key, pending.position);
+    const list = readRecent(pending.context);
+    const book = list.find(r => samePath(r.path, pending.root) && r.chapterPath === pending.chapter);
+    if (book) book.position = pending.position;
+    await Promise.all([pending.state.update(pending.key, pending.position), book && writeRecent(pending.context, list)]);
+    if (panel) refreshStudio();
   } catch (error) {
     console.warn("NovelPad 保存续写位置失败", error);
   }
@@ -117,10 +130,9 @@ export function maybeOpenStudio(context: vscode.ExtensionContext, store: Project
   // 之前读 globalState 意味着作者在设置里关掉它毫无作用。
   if (!vscode.workspace.getConfiguration("novelpad").get<boolean>("openStudioOnStartup", true)) return;
 
+  if (store.project) void vscode.commands.executeCommand("novelpad.studioHome.focus", { preserveFocus: true });
   setTimeout(() => {
-    if (hasVisibleEditor()) return;
-    openStudio(context, store);
-    if (store.project) void vscode.commands.executeCommand("novelpad.studioHome.focus", { preserveFocus: true });
+    if (!hasVisibleEditor()) openStudio(context, store);
   }, 700);
 }
 
@@ -191,7 +203,7 @@ interface StudioData {
   overdue: { id: string; note?: string; due: number; chapter: string }[];
   /** 还没定稿的章节，服务端已按顺序排好 */
   drafts: { title: string; order: number; words: number; volume?: string; status: string; target?: number }[];
-  recent: { title: string; path: string; exists: boolean }[];
+  recent: Book[];
   hasVersion: boolean;
   /** 今日目标，来自设置 */
   dailyTarget: number;
@@ -233,7 +245,8 @@ async function collect(context: vscode.ExtensionContext, store: ProjectStore): P
     volume: c.frontmatter.volume,
   }));
   const totalWords = chapters.reduce((s, c) => s + c.words, 0);
-  const lastPath = context.workspaceState.get<string>(recentChapterKey(root));
+  const book = recent.find(r => samePath(r.path, root));
+  const lastPath = context.workspaceState.get<string>(recentChapterKey(root)) ?? book?.chapterPath;
   const last = project.chapters.find((c) => c.relativePath === lastPath);
   const resume = last ?? project.chapters.find((c) => c.frontmatter.status !== "final");
 
@@ -278,7 +291,9 @@ async function collect(context: vscode.ExtensionContext, store: ProjectStore): P
 
   // 把当前作品顶到最近列表最前，下次启动时它就在第一张卡上
   const merged = [
-    { title: project.config.title, path: root, exists: true },
+    { ...book, title: project.config.title, path: root, exists: true, chapter: last?.frontmatter.title,
+      chapterPath: last?.relativePath, position: last && (readStudioPosition(context.workspaceState, chapterPositionKey(root, last.relativePath))
+        ?? (book?.chapterPath === last.relativePath ? book.position : undefined)) },
     ...recent.filter((r) => samePath(r.path, root) === false),
   ].slice(0, RECENT_MAX);
 
@@ -291,7 +306,7 @@ async function collect(context: vscode.ExtensionContext, store: ProjectStore): P
       recent: !!last,
       words: resume.wordCount,
       target: resume.frontmatter.targetWords,
-      hasPosition: Boolean(readStudioPosition(context.workspaceState, chapterPositionKey(root, resume.relativePath))),
+      hasPosition: Boolean(merged[0].position),
     },
     hasProject: true,
     guideOpen: context.globalState.get(QUICK_START_KEY, true),
@@ -320,19 +335,38 @@ async function pushAll(context: vscode.ExtensionContext, store: ProjectStore): P
   if (panel !== target || store.root?.toString() !== root) return;
   // 每打开一次书房就把最近作品记下来。存绝对路径是为了能真的打开它，
   // 所以同时存 exists——盘符变了/文件夹被挪走时要如实标出来，不能点了没反应。
-  await writeRecent(context, data.recent);
+  if (root) await writeRecent(context, data.recent);
+  for (const book of data.recent) book.cover = readCover(book);
   if (panel === target && store.root?.toString() === root) void target.webview.postMessage({ type: "data", data, dark: isDark() });
 }
 
-function readRecent(context: vscode.ExtensionContext): StudioData["recent"] {
-  const raw = context.globalState.get<{ title: string; path: string }[]>(RECENT_KEY, []);
-  return raw.map((r) => ({ ...r, exists: dirExists(r.path) }));
+interface Book {
+  path: string; title: string; exists: boolean; cover?: string; coverPath?: string;
+  chapter?: string; chapterPath?: string; position?: ChapterPosition;
+}
+
+function readCover(book: Book): string | undefined {
+  const file = book.coverPath ?? path.join(book.path, ".novelpad", "cover.jpg");
+  const kind = /\.(png|jpe?g|webp)$/i.exec(file)?.[1].toLowerCase();
+  if (!kind) return;
+  try {
+    const st = fs.lstatSync(file);
+    if (st.isFile() && st.size <= 2 * 1024 * 1024) return "data:image/" + (kind === "jpg" ? "jpeg" : kind) + ";base64," + fs.readFileSync(file).toString("base64");
+  } catch { /* 无封面时使用书名生成书脊 */ }
+}
+
+function readRecent(context: vscode.ExtensionContext): Book[] {
+  return context.globalState.get<Book[]>(RECENT_KEY, []).map((r) => ({
+    ...r, exists: dirExists(r.path) && isNovelPadProject(r.path),
+    position: pendingPosition && samePath(r.path, pendingPosition.root) && r.chapterPath === pendingPosition.chapter
+      ? pendingPosition.position : r.position,
+  }));
 }
 
 async function writeRecent(context: vscode.ExtensionContext, list: StudioData["recent"]): Promise<void> {
   await context.globalState.update(
     RECENT_KEY,
-    list.map(({ title, path }) => ({ title, path })),
+    list.map(({ title, path, chapter, chapterPath, position, coverPath }) => ({ title, path, chapter, chapterPath, position, coverPath })),
   );
 }
 
@@ -394,7 +428,8 @@ async function onMessage(
       const root = store.root?.fsPath;
       const chapter = store.project?.chapters.find((item) => item.relativePath === msg.path);
       if (!root || !chapter) return;
-      const saved = readStudioPosition(context.workspaceState, chapterPositionKey(root, chapter.relativePath));
+      const saved = readStudioPosition(context.workspaceState, chapterPositionKey(root, chapter.relativePath)) ??
+        readRecent(context).find(r => samePath(r.path, root) && r.chapterPath === chapter.relativePath)?.position;
       await vscode.commands.executeCommand("novelpad.openChapter", chapter);
       const editor = vscode.window.activeTextEditor;
       if (!saved || !editor || store.root?.fsPath !== root || chapterForEditor(store, editor)?.relativePath !== chapter.relativePath) return;
@@ -411,27 +446,46 @@ async function onMessage(
       return;
     }
 
-    case "openRecent": {
-      const p = typeof msg.path === "string" ? msg.path : "";
-      if (!p) return;
-      if (!dirExists(p)) {
-        void vscode.window.showWarningMessage(`找不到这个文件夹：${p}。可能被移动或删除了。`);
-        // 失效条目从最近列表里清掉，否则它会一直躺在书房里点不动
-        await writeRecent(
-          context,
-          readRecent(context).filter((r) => r.path !== p),
-        );
-        await pushAll(context, store);
-        return;
-      }
-      await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(p), { forceNewWindow: false });
+    case "cover": {
+      const current = store.root?.fsPath;
+      if (!current) return;
+      const file = (await vscode.window.showOpenDialog({ canSelectMany: false, openLabel: "选择封面",
+        filters: { "封面图片（不超过 2 MB）": ["png", "jpg", "jpeg", "webp"] } }))?.[0];
+      if (!file || current !== store.root?.fsPath) return;
+      const list = readRecent(context);
+      const book = list.find(r => samePath(r.path, current));
+      if (!book) return;
+      book.coverPath = file.fsPath;
+      if (!readCover(book)) return void vscode.window.showWarningMessage("请使用不超过 2 MB 的 PNG、JPEG 或 WebP 图片。");
+      await writeRecent(context, list);
+      await pushAll(context, store);
       return;
     }
-
+    case "recover":
+      await vscode.commands.executeCommand("novelpad.recoverDraft");
+      return;
+    case "openRecent":
     case "openFolder": {
-      const picked = await vscode.window.showOpenDialog({ canSelectFiles: false, canSelectFolders: true, openLabel: "打开作品" });
-      if (!picked?.[0]) return;
-      await vscode.commands.executeCommand("vscode.openFolder", picked[0], { forceNewWindow: false });
+      await flushStudioPosition();
+      const list = readRecent(context);
+      const old = msg.type === "openRecent" ? list.find(r => r.path === msg.path) : undefined;
+      if (msg.type === "openRecent" && !old) return;
+      let location = old?.exists ? vscode.Uri.file(old.path) : undefined;
+      if (!location) {
+        location = (await vscode.window.showOpenDialog({ canSelectFiles: false, canSelectFolders: true,
+          title: old ? "重新定位《" + old.title + "》" : "选择包含章节的作品文件夹", openLabel: old ? "确认新位置" : "打开作品" }))?.[0];
+        if (!location) return;
+        if (!isNovelPadProject(location.fsPath)) return void vscode.window.showWarningMessage("这里没有找到作品。请选择包含章节目录或作品配置的文件夹。");
+        if (old) {
+          const title = loadConfig(location.fsPath).title;
+          if (old.title !== title && await vscode.window.showWarningMessage("找到的作品名为《" + title + "》，要更新这条书架记录吗？", {modal:true}, "更新位置") !== "更新位置") return;
+          const previous = list.find(r => samePath(r.path, location!.fsPath));
+          await writeRecent(context, [{ ...old, ...previous, path: location.fsPath, title },
+            ...list.filter(r => r !== old && r !== previous)]);
+        }
+      }
+      if (store.root && samePath(store.root.fsPath, location.fsPath)) return;
+      await vscode.commands.executeCommand("vscode.openFolder", location, { forceNewWindow: false });
       return;
     }
 
@@ -528,7 +582,7 @@ body {
 
 /* ---------- 页头 ---------- */
 .top { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 12px 24px; margin-bottom: 24px; }
-.top-actions { display: flex; align-items: center; gap: 6px; }
+.top-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .top h1 { font-family: var(--serif); font-size: 30px; font-weight: 600; letter-spacing: .02em; line-height: 1.3; overflow-wrap: anywhere; }
 .top .meta { font-size: 12px; color: var(--muted); margin-top: 6px; }
 
@@ -601,7 +655,10 @@ body.dark .top h1 { font-weight: 650; }
 .sec > .h .more:hover { color: var(--accent); }
 
 /* ---------- 最近作品卡 ---------- */
-.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(224px,100%), 1fr)); gap: 12px; }
+#shelf .acts { margin: 0 0 20px; }
+#shelf-toggle[aria-expanded=true] { color:var(--accent); }
+.card .n,.card .p { display:block; }
 .card {
   display: flex; gap: 12px; align-items: center; text-align: left;
   padding: 12px 14px; border: 1px solid var(--border); border-radius: 6px;
@@ -610,15 +667,15 @@ body.dark .top h1 { font-weight: 650; }
 }
 .card:hover { border-color: var(--accent); transform: translateY(-1px); }
 .card .cover {
-  width: 40px; height: 52px; flex: none; border-radius: 3px;
+  width: 54px; height: 76px; object-fit:cover; writing-mode:vertical-rl; flex: none; border-radius: 3px;
   display: grid; place-items: center;
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
-  font-family: var(--serif); font-size: 19px; color: var(--accent);
+  font-family: var(--serif); font-size: 16px; color: var(--accent); border-left:4px double var(--accent);
 }
 .card .n { font-size: 13px; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.card .p { font-size: 10.5px; color: var(--faint); margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
-.card.gone { opacity: .55; }
+.card .p { font-size: 12px; color: var(--muted); margin-top: 4px; overflow-wrap: anywhere; }
+.card.gone .p { color: var(--warn); }
 .card.gone .cover { color: var(--faint); border-color: var(--border); background: transparent; }
 
 /* ---------- 章节 / 伏笔列表 ---------- */
@@ -657,7 +714,13 @@ body.dark .top h1 { font-weight: 650; }
 .btn:disabled { cursor: default; opacity: .65; }
 :is(button, summary):focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; }
 
+.index-card > div, .resume > div, .top > div { min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 620px) {
+  .guide-steps { grid-template-columns: 1fr; }
+  .top-actions .btn { padding: 6px 9px; }
+  .row { flex-wrap: wrap; gap: 6px; }
+  .row .vol { max-width: 35%; overflow-wrap: anywhere; }
+  .row .ttl { min-width: 40%; white-space: normal; overflow-wrap: anywhere; }
   .duo { grid-template-columns: 1fr; }
   .welcome { grid-template-columns: 1fr; gap: 22px; padding-top: 8px; }
   .landscape { grid-row: 1; width: min(80%, 280px); max-height: 30vh; justify-self: center; }
@@ -764,12 +827,21 @@ function render() {
         <div class="meta">\${d.author ? esc(d.author) + " · " : ""}\${nf(d.totalWords)} 字 · \${d.chapters.length} 章</div>
       </div>
       <div class="top-actions">
+        <button class="btn quiet" id="shelf-toggle" aria-expanded="false" aria-controls="shelf">书架</button>
         <button class="btn quiet" data-a="localModels">本地模型</button>
         \${d.hasVersion ? '<button class="btn quiet" data-a="timeline">看时间线</button>' : ""}
         <button class="btn quiet" data-a="close">关闭书房</button>
       </div>
     </div>
 
+    <section id="shelf" hidden>
+      <div class="acts">
+        <button class="btn" data-a="newProject">新建作品</button>
+        <button class="btn" data-a="openFolder">打开已有作品</button>
+        <button class="btn" data-a="cover">更换本书封面</button>
+      </div>
+      \${shelf(d.recent)}
+    </section>
     \${d.resume ? \`<section class="resume" aria-labelledby="resume-title">
       <div>
         <h2 id="resume-title">\${esc(d.resume.title)}</h2>
@@ -842,13 +914,31 @@ function render() {
 
     <div class="acts">
       \${d.resume ? '<button class="btn quiet" data-a="newChapter">写新一章</button>' : ""}
-      \${d.hasVersion ? '<button class="btn quiet" data-a="stats">字数明细</button>' : ""}
+      <button class="btn quiet" data-a="stats">字数明细</button>
+      <button class="btn quiet" data-a="recover">恢复草稿</button>
       <button class="btn quiet" data-a="graph">看人物关系</button>
       <button class="btn quiet" data-a="host">云端备份</button>
       <button class="btn quiet" data-a="settings">设置</button>
     </div>
   \`;
   bind();
+}
+
+function shelf(books) {
+  if (!books.length) return "";
+  return \`<div class="sec">
+    <div class="h"><span class="t">最近作品</span></div>
+    <div class="cards">\${books.map(r => \`
+      <button class="card \${r.exists ? "" : "gone"}" data-recent="\${esc(r.path)}" title="\${esc(r.path)}">
+        \${r.cover ? '<img alt="" class="cover" src="'+esc(r.cover)+'">' : '<span aria-hidden="true" class="cover">'+esc(Array.from(r.title).slice(0,3).join(""))+'</span>'}
+        <span style="min-width:0">
+          <span class="n">\${esc(r.title)}</span>
+          <span class="p">\${r.exists ? esc(r.chapter || "打开作品") : "文件夹已移走 · 重新定位"}</span>
+          \${r.position && r.exists ? '<span class="p">上次写到第 ' + nf(r.position.line + 1) + ' 行</span>' : ""}
+        </span>
+      </button>\`).join("")}
+    </div>
+  </div>\`;
 }
 
 function renderWelcome(d) {
@@ -886,25 +976,22 @@ function renderWelcome(d) {
         <path d="M169 236q29 8 61-1l-10 10h-38zM202 205l15 26-15 2z"/>
       </svg>
     </section>
-    \${d.recent.length ? \`
-    <div class="sec">
-      <div class="h"><span class="t">最近作品</span></div>
-      <div class="cards">
-        \${d.recent.map((r) => \`
-          <button class="card \${r.exists ? "" : "gone"}" data-recent="\${esc(r.path)}">
-            <span class="cover">\${esc((r.title || "?").slice(0, 1))}</span>
-            <span style="min-width:0">
-              <span class="n" style="display:block">\${esc(r.title)}</span>
-              <span class="p" style="display:block">\${r.exists ? esc(r.path) : "文件夹不在了"}</span>
-            </span>
-          </button>\`).join("")}
-      </div>
-    </div>\` : ""}
+    \${shelf(d.recent)}
   \`;
   bind();
 }
 
+let shelfVisible = false;
 function bind() {
+  const toggle = $("#shelf-toggle");
+  if (toggle) {
+    const display = () => {
+      $("#shelf").hidden = !shelfVisible;
+      toggle.setAttribute("aria-expanded", String(shelfVisible));
+    };
+    display();
+    toggle.onclick = () => { shelfVisible = !shelfVisible; display(); };
+  }
   document.querySelectorAll("[data-chapter]").forEach((el) => {
     el.onclick = () => vscode.postMessage({ type: "resumeChapter", path: el.dataset.chapter });
   });

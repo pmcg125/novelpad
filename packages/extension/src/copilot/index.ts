@@ -6,9 +6,8 @@ import { draftCharacterCard } from "@novelpad/core";
 import { CopilotConfig } from "./config";
 import { ContinuationFeature, getLastReasoning } from "./continue";
 import { EditActions } from "./edit";
-import { QaFeature, collectFacts } from "./qa";
+import { collectFacts } from "./qa";
 import { showReasoning } from "./reasoning";
-import { askCopilotChat, closeCopilotChat, isCopilotChatOpen, openCopilotChat, refreshCopilotChat } from "./chat";
 import { rememberActiveEditor } from "../features/active-editor";
 import type { ProjectStore } from "../store";
 import type { VersionManager } from "../features/version";
@@ -26,7 +25,6 @@ export function registerCopilot(
   const config = new CopilotConfig(context.secrets);
   const continuation = new ContinuationFeature(store, config, version);
   const edit = new EditActions(store, config, version);
-  const qa = new QaFeature(store, config);
 
   const d: vscode.Disposable[] = [
     continuation,
@@ -48,20 +46,6 @@ export function registerCopilot(
       ))?.value;
       if (action) await edit.run(editor.document.uri, editor.selection, action);
     }),
-    vscode.commands.registerCommand("novelpad.copilot.ask", () => qa.run()),
-    // 右侧常驻聊天面板（可带一个预置问题，图谱「问 Copilot」会传角色名进来）。
-    // 注意：从 editor/context 菜单调用时，第一个参数是文档 URI（对象），
-    // 不是字符串——只认 string，否则会 TypeError。
-    vscode.commands.registerCommand("novelpad.copilot.chat", (question?: unknown) => {
-      const q = typeof question === "string" ? question.trim() : "";
-      if (q) askCopilotChat(q, store, config, version);
-      else openCopilotChat(store, config, version);
-    }),
-    vscode.commands.registerCommand("novelpad.copilot.chatClose", () => closeCopilotChat()),
-    vscode.commands.registerCommand("novelpad.copilot.chatToggle", () => {
-      if (isCopilotChatOpen()) closeCopilotChat();
-      else openCopilotChat(store, config, version);
-    }),
     // 选中一段 → 直接丢给聊天问「这段怎么回事」
     vscode.commands.registerCommand("novelpad.copilot.askAbout", async () => {
       const editor = vscode.window.activeTextEditor;
@@ -72,7 +56,7 @@ export function registerCopilot(
         placeHolder: "如：林晚这里该不该发现那封信？",
         ignoreFocusOut: true,
       });
-      if (q?.trim()) askCopilotChat(q.trim(), store, config, version);
+      if (q?.trim()) await vscode.commands.executeCommand("novelpad.copilot.chat", q.trim());
     }),
     vscode.commands.registerCommand("novelpad.copilot.showLastReasoning", () => {
       const last = getLastReasoning();
@@ -101,7 +85,7 @@ export function registerCopilot(
       await draftCharacter(store, config, name);
     }),
     vscode.languages.registerCodeActionsProvider(
-      { language: "markdown", scheme: "file" },
+      ["file", "novelpad-body"].map(scheme => ({ language: "markdown", scheme })),
       {
         provideCodeActions(_document, _range, ctx) {
           const actions: vscode.CodeAction[] = [];
@@ -122,12 +106,6 @@ export function registerCopilot(
     ),
   ];
   context.subscriptions.push(...d);
-  // 聊天面板顶部要显示「正在聊哪本书 / 哪一章」，作品和编辑器一变就刷新
-  context.subscriptions.push(
-    store.onDidChange(() => refreshCopilotChat()),
-    vscode.window.onDidChangeActiveTextEditor(() => refreshCopilotChat()),
-  );
-
   // 记住「最后一个作品内 markdown 编辑器 + 光标位置」。
   //
   // 为什么放在这里而不是 panel 内部：点聊天面板时 webview 会抢走焦点，
@@ -188,23 +166,8 @@ async function draftCharacter(store: ProjectStore, config: CopilotConfig, name?:
     try {
       const { provider } = await config.provider("edit");
       const out = await draftCharacterCard(provider, n, evidence, project.config.title);
-      const yaml = out.result;
-      const doc = await vscode.workspace.openTextDocument({ language: "yaml", content: yaml });
-      await vscode.window.showTextDocument(doc, { preview: true, viewColumn: vscode.ViewColumn.Beside });
-      const pick = await vscode.window.showInformationMessage(`已根据 ${evidence.length} 段正文生成「${n}」的角色卡草稿`, "保存到 characters/", "放弃");
-      if (pick !== "保存到 characters/") return;
-      const fileName = `${n}.yaml`;
-      const uri = vscode.Uri.joinPath(vscode.Uri.file(project.root), "characters", fileName);
-      try {
-        await vscode.workspace.fs.stat(uri);
-        const overwrite = await vscode.window.showWarningMessage(`${fileName} 已存在，覆盖？`, "覆盖", "取消");
-        if (overwrite !== "覆盖") return;
-      } catch {
-        /* 不存在 */
-      }
-      await vscode.workspace.fs.writeFile(uri, Buffer.from(yaml + "\n", "utf8"));
-      store.scheduleRefresh(0);
-      await vscode.window.showTextDocument(uri);
+      const yaml = out.result.trim().replace(/^```(?:ya?ml)?\s*\n/i, "").replace(/\n```$/, "");
+      if (store.project?.root === project.root) await vscode.commands.executeCommand("novelpad.characterDraft", yaml);
     } catch (e) {
       void vscode.window.showErrorMessage(`生成角色卡失败：${(e as Error).message}`);
     }

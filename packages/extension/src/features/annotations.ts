@@ -110,8 +110,8 @@ export class AnnotationsFeature implements vscode.Disposable {
     this.disposables.push(
       this.commentDeco,
       this.suggestionDeco,
-      vscode.languages.registerHoverProvider({ language: "markdown", scheme: "file" }, new AnnotationHover(this)),
-      vscode.languages.registerCodeLensProvider({ language: "markdown", scheme: "file" }, this.lenses),
+      vscode.languages.registerHoverProvider(["file","novelpad-body"].map(scheme => ({ language: "markdown", scheme })), new AnnotationHover(this)),
+      vscode.languages.registerCodeLensProvider(["file","novelpad-body"].map(scheme => ({ language: "markdown", scheme })), this.lenses),
       ...this.registerCommands(),
       vscode.workspace.onDidChangeTextDocument((e) => {
         if (this.isProjectDoc(e.document)) this.scheduleResolve(e.document);
@@ -471,7 +471,8 @@ export class AnnotationsFeature implements vscode.Disposable {
     const open = vscode.workspace.textDocuments.find((d) => d.uri.fsPath === uri.fsPath);
     if (open) return open;
     try {
-      return await vscode.workspace.openTextDocument(uri);
+      const chapter = this.store.project?.chapters.some(c => c.relativePath === rel);
+      return await vscode.workspace.openTextDocument(chapter ? uri.with({ scheme: "novelpad-body" }) : uri);
     } catch {
       void vscode.window.showErrorMessage(`打不开 ${rel}`);
       return undefined;

@@ -23,7 +23,7 @@ let lastPosition: vscode.Position | undefined;
 export function rememberActiveEditor(editor: vscode.TextEditor | undefined): void {
   if (!editor) return;
   // 只记磁盘上的文件，不记 untitled / 输出面板等
-  if (editor.document.uri.scheme !== "file") return;
+  if (!["file", "novelpad-body"].includes(editor.document.uri.scheme)) return;
   lastUri = editor.document.uri;
   lastPosition = editor.selection.active;
 }

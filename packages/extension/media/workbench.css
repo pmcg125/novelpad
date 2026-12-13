@@ -332,3 +332,13 @@
 :is(.novelpad) :is(.hc-black, .hc-light) .customview-tree .monaco-list .monaco-list-row.selected {
   box-shadow: none;
 }
+
+/* 单标签已经显示文件名。路径与编码细节保留在悬停提示和原文件入口。 */
+:is(.novelpad) .monaco-workbench .part.editor .title [class~="label-description"],
+:is(.novelpad) .monaco-workbench .part.statusbar :is([id="status.editor.mode"], [id="status.editor.encoding"], [id="status.editor.eol"], [id="status.editor.indentation"]),
+/* 首次打开和切换作品时保留纸面，不闪现通用编辑器的快捷键引导。 */
+:is(.novelpad) .monaco-workbench [class~="editor-group-watermark"],
+:is(.novelpad) .monaco-workbench [class~="editor-group-watermark-wrapper"],
+:is(.novelpad) .monaco-workbench .activitybar .action-item:has(:is([class~="codicon-source-control-view-icon"], [class~="codicon-run-view-icon"], [class~="codicon-testing-view-icon"], [class~="codicon-extensions-view-icon"])) {
+  display: none !important;
+}

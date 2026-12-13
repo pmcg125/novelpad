@@ -1,8 +1,11 @@
 import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
-import { askQuestion, type ChatMessage } from "@novelpad/core";
+import type { VersionManager } from "../features/version";
+import { BODY, bodyUri, sameFile } from "../features/manuscript";
+import { insertAnswer, streamOf } from "./chat";
+import { assembleContext, buildChatMessages, buildQuestionMessages, type ChatTurn } from "@novelpad/core";
 import type { ProjectStore } from "../store";
-import { CFG, CopilotConfig } from "./config";
+import { CopilotConfig } from "./config";
 import { collectQuestionFacts, type QuestionFact } from "./qa";
 
 const VIEW_ID = "novelpad.copilot.chat";
@@ -13,6 +16,8 @@ interface Turn {
   question: string;
   answer: string;
   facts: QuestionFact[];
+  model: string;
+  reasoning: string;
 }
 
 function isIndex(value: unknown): value is number {
@@ -35,21 +40,34 @@ function sourceExcerpt(document: vscode.TextDocument, anchor: string | undefined
   };
 }
 
-export function registerCopilotChat(store: ProjectStore, context: vscode.ExtensionContext): void {
-  const chat = new CopilotChatView(store, new CopilotConfig(context.secrets));
-  context.subscriptions.push(chat, vscode.window.registerWebviewViewProvider(VIEW_ID, chat));
+export function registerCopilotChat(store: ProjectStore, context: vscode.ExtensionContext, version: VersionManager): void {
+  const chat = new CopilotChatView(store, new CopilotConfig(context.secrets), version);
+  const open = (question?: unknown) => chat.open(typeof question === "string" ? question : undefined);
+  context.subscriptions.push(chat,
+    vscode.window.registerWebviewViewProvider(VIEW_ID, chat, { webviewOptions: { retainContextWhenHidden: true } }),
+    vscode.commands.registerCommand(VIEW_ID, open),
+    vscode.commands.registerCommand("novelpad.copilot.ask", async () => {
+      const project = store.project;
+      if (!project) return chat.open();
+      const q = await vscode.window.showInputBox({ prompt: "根据《" + project.config.title + "》的设定提问", placeHolder: "输入问题…" });
+      if (q?.trim() && project.root === store.project?.root) await chat.open(q.trim(), true);
+    }),
+    vscode.commands.registerCommand("novelpad.copilot.openChat", open),
+    vscode.commands.registerCommand("novelpad.copilot.chatToggle", () => chat.visible ? chat.close() : chat.open()),
+    vscode.commands.registerCommand("novelpad.copilot.chatClose", () => chat.close()),
+  );
 }
 
 class CopilotChatView implements vscode.WebviewViewProvider, vscode.Disposable {
   private view: vscode.WebviewView | undefined;
   private projectRoot: string | undefined;
   private readonly turns: Turn[] = [];
-  private pending: { controller: AbortController; question: string } | undefined;
+  private pending: { controller: AbortController; question: string; answer: string } | undefined;
   private lastManuscript: vscode.TextEditor | undefined;
   private notice = "";
   private readonly subscriptions: vscode.Disposable;
 
-  constructor(private readonly store: ProjectStore, private readonly config: CopilotConfig) {
+  constructor(private readonly store: ProjectStore, private readonly config: CopilotConfig, private readonly version: VersionManager) {
     this.projectRoot = store.project?.root;
     this.subscriptions = vscode.Disposable.from(
       store.onDidChange((project) => {
@@ -59,11 +77,27 @@ class CopilotChatView implements vscode.WebviewViewProvider, vscode.Disposable {
         this.clear();
       }),
       vscode.workspace.onDidChangeConfiguration((event) => {
-        if (event.affectsConfiguration(CFG.enabled)) this.render();
+        if (event.affectsConfiguration("novelpad.copilot")) this.render();
       }),
       vscode.window.onDidChangeActiveTextEditor(() => this.updateManuscriptAvailability()),
       vscode.window.onDidChangeVisibleTextEditors(() => this.updateManuscriptAvailability()),
     );
+  }
+
+  get visible() { return !!this.view?.visible; }
+
+  async open(question?: string, strict = false) {
+    this.manuscriptEditor();
+    await vscode.commands.executeCommand(VIEW_ID + ".focus");
+    if (question) await this.ask(question, strict);
+    else void this.view?.webview.postMessage({ type: "focus" });
+  }
+
+  async close() {
+    if (!this.visible) return;
+    await vscode.commands.executeCommand(/NovelPad/i.test(vscode.env.appName)
+      ? "workbench.action.closeAuxiliaryBar" : "workbench.action.closeSidebar");
+    await this.focusManuscript();
   }
 
   resolveWebviewView(view: vscode.WebviewView): void {
@@ -73,6 +107,13 @@ class CopilotChatView implements vscode.WebviewViewProvider, vscode.Disposable {
       if (!message || typeof message !== "object") return;
       const { type, question, turn, fact, source, request } = message as Record<string, unknown>;
       if (type === "ready") this.render();
+      else if (type === "setkey") void vscode.commands.executeCommand("novelpad.copilot.setApiKey");
+      else if (type === "insert" && isIndex(turn)) {
+        const reply = this.turns[turn];
+        const editor = this.manuscriptEditor();
+        if (editor && reply) void insertAnswer(editor, reply.answer, this.version, reply.model);
+        else void vscode.window.showInformationMessage("请先打开要插入的正文。");
+      }
       else if (type === "stop") this.stop();
       else if (type === "clear") this.clear();
       else if (type === "ask" && typeof question === "string") void this.ask(question);
@@ -97,7 +138,7 @@ class CopilotChatView implements vscode.WebviewViewProvider, vscode.Disposable {
   }
 
   private manuscriptEditor(): vscode.TextEditor | undefined {
-    const isChapter = (editor: vscode.TextEditor | undefined) => editor && this.store.project?.chapters.some((chapter) => chapter.path === editor.document.uri.fsPath);
+    const isChapter = (editor: vscode.TextEditor | undefined) => editor?.document.uri.scheme === BODY && this.store.project?.chapters.some((chapter) => sameFile(chapter.path, editor.document.uri.fsPath));
     const active = vscode.window.activeTextEditor;
     if (isChapter(active)) this.lastManuscript = active;
     const editor = this.lastManuscript;
@@ -128,7 +169,7 @@ class CopilotChatView implements vscode.WebviewViewProvider, vscode.Disposable {
     let excerpt;
     try {
       if (file) {
-        const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file.path));
+        const document = await vscode.workspace.openTextDocument("frontmatter" in file ? bodyUri(file.path) : vscode.Uri.file(file.path));
         excerpt = sourceExcerpt(document, source.anchor);
       }
     } catch {
@@ -138,7 +179,7 @@ class CopilotChatView implements vscode.WebviewViewProvider, vscode.Disposable {
     void view.webview.postMessage({ type: "source", request, excerpt });
   }
 
-  private async ask(input: string): Promise<void> {
+  private async ask(input: string, strict = false): Promise<void> {
     const question = input.trim();
     const project = this.store.project;
     if (this.pending) return;
@@ -148,7 +189,7 @@ class CopilotChatView implements vscode.WebviewViewProvider, vscode.Disposable {
     }
 
     const recent = this.turns.slice(-4);
-    const history: ChatMessage[] = recent.flatMap((turn) => [
+    const history: ChatTurn[] = recent.flatMap((turn) => [
       { role: "user", content: turn.question },
       { role: "assistant", content: turn.answer },
     ]);
@@ -159,9 +200,12 @@ class CopilotChatView implements vscode.WebviewViewProvider, vscode.Disposable {
       if (!sourcesByFact.has(fact.text)) sourcesByFact.set(fact.text, fact);
     }
     const facts = [...sourcesByFact.values()].slice(0, 12);
-    const active = vscode.window.activeTextEditor?.document.uri.fsPath;
-    const chapterOrder = project.chapters.find((chapter) => chapter.path === active)?.frontmatter.order;
-    const pending = { controller: new AbortController(), question };
+    const editor = this.manuscriptEditor();
+    const chapter = editor && project.chapters.find(c => sameFile(c.path, editor.document.uri.fsPath));
+    const ctx = chapter && editor ? assembleContext(project, {
+      chapter, textBeforeCursor: editor.document.getText(new vscode.Range(new vscode.Position(0, 0), editor.selection.active)),
+    }) : undefined;
+    const pending = { controller: new AbortController(), question, answer: "" };
     this.pending = pending;
     this.notice = "";
     this.render();
@@ -170,21 +214,31 @@ class CopilotChatView implements vscode.WebviewViewProvider, vscode.Disposable {
     try {
       const { provider, cfg } = await this.config.provider("edit");
       if (this.pending !== pending) return;
-      const result = await askQuestion(
-        provider,
-        question,
-        { title: project.config.title, chapterOrder, facts: facts.map(({ text }) => text) },
-        { history, signal: pending.controller.signal, timeoutMs: cfg.timeoutMs },
-      );
+      const excerpts = facts.map(f => f.text);
+      const messages = strict ? buildQuestionMessages(question, {
+        title: project.config.title, chapterOrder: chapter?.frontmatter.order, facts: excerpts,
+      }, history) : buildChatMessages({ ctx, history, question, facts: excerpts });
+      let reasoning = "";
+      let lastPaint = 0;
+      for await (const event of streamOf(provider, messages, pending.controller.signal, cfg.timeoutMs)) {
+        if (this.pending !== pending) return;
+        if (event.type === "content") pending.answer += event.text;
+        else if (cfg.showReasoning) reasoning += event.text;
+        if (Date.now() - lastPaint > 80) {
+          lastPaint = Date.now();
+          void this.view?.webview.postMessage({ type: "chunk", text: pending.answer });
+        }
+      }
       if (this.pending !== pending) return;
-      if (!result.result) throw new Error("模型未返回回答。");
-      this.turns.push({ question, answer: result.result, facts });
+      if (!pending.answer.trim()) throw new Error("模型未返回回答。");
+      this.turns.push({ question, answer: pending.answer, facts, model: cfg.editModel, reasoning });
+      if (this.turns.length > 30) this.turns.shift();
     } catch (error) {
       if (this.pending !== pending) return;
       const message = error instanceof Error ? error.message : String(error);
       this.notice = /401|403/.test(message)
         ? "模型服务拒绝请求，请检查 Copilot 的 API Key 和服务权限。"
-        : `回答失败：${message}`;
+        : /[\u4e00-\u9fff]/.test(message) ? message : "暂时无法连接模型，请检查网络和模型设置。正文仍可正常保存。";
       draft = question;
     } finally {
       if (this.pending === pending) {
@@ -216,6 +270,9 @@ class CopilotChatView implements vscode.WebviewViewProvider, vscode.Disposable {
       type: "state",
       turns: this.turns,
       pending: this.pending?.question,
+      partial: this.pending?.answer,
+      model: this.config.read().editModel,
+      book: this.store.project?.config.title,
       notice: this.notice,
       disabledReason: this.disabledReason,
       canReturn: Boolean(this.manuscriptEditor()),
@@ -278,6 +335,11 @@ function renderHtml(nonce: string): string {
     button.secondary { background: transparent; color: var(--vscode-textLink-foreground); border-color: var(--vscode-sideBar-border, transparent); text-align: left; overflow-wrap: anywhere; }
     button.secondary:hover:enabled { background: var(--vscode-list-hoverBackground); }
     #clear { margin-left: auto; }
+    #model { padding: 6px 12px; color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
+    #history { min-height: 48px; }
+    .message button { margin-top: 6px; }
+    @media (max-width: 290px) { header, form, #history { padding: 8px; } button { padding: 5px 7px; } }
+    @media (max-height: 370px) { body { overflow: auto; } textarea { min-height: 36px; height: 40px; } }
   </style>
 </head>
 <body>
@@ -285,6 +347,7 @@ function renderHtml(nonce: string): string {
     <h1>Novel Copilot</h1>
     <button id="manuscript" class="secondary" type="button" hidden>回到正文</button>
   </header>
+  <div id="model"></div>
   <section id="history" aria-label="对话"></section>
   <section id="reference" aria-label="作品原文" hidden>
     <button id="back" class="secondary" type="button">返回对话</button>
@@ -298,6 +361,7 @@ function renderHtml(nonce: string): string {
     <div class="actions">
       <button id="send" type="submit" disabled>发送</button>
       <button id="stop" type="button" hidden>停止</button>
+      <button id="setkey" class="secondary" type="button">设置密钥</button>
       <button id="clear" class="secondary" type="button" hidden>清空对话</button>
     </div>
   </form>
@@ -315,6 +379,7 @@ function renderHtml(nonce: string): string {
     const question = document.getElementById("question");
     const send = document.getElementById("send");
     const stop = document.getElementById("stop");
+    document.getElementById("setkey").onclick = () => vscode.postMessage({ type: "setkey" });
     const clear = document.getElementById("clear");
     let unavailable = true;
     let awaitingResponse = false;
@@ -392,6 +457,16 @@ function renderHtml(nonce: string): string {
     }
 
     window.addEventListener("message", ({ data }) => {
+      if (data.type === "focus") question.focus();
+      if (data.type === "chunk") {
+        const partial = document.getElementById("partial");
+        if (partial && data.text) {
+          const stick = history.scrollHeight - history.clientHeight - history.scrollTop <= 24;
+          partial.querySelector("p").textContent = data.text;
+          status.textContent = "正在回答…";
+          if (stick) history.scrollTop = history.scrollHeight;
+        }
+      }
       if (data.type === "manuscript-availability") manuscript.hidden = !data.canReturn;
       if (data.type === "source" && !reference.hidden && data.request === sourceRequest) {
         referenceText.textContent = data.excerpt?.text || (data.excerpt ? "原文件为空。" : "原文件已移动、删除或无法读取。");
@@ -405,8 +480,31 @@ function renderHtml(nonce: string): string {
       const opened = new Set(Array.from(history.querySelectorAll("details[open]"), (entry) => entry.id));
       const oldOffset = history.scrollTop;
       history.replaceChildren();
-      data.turns.forEach((turn, index) => history.append(message("user", turn.question), message("assistant", turn.answer, turn.facts, index, opened)));
-      if (data.pending) history.append(message("user", data.pending));
+      document.getElementById("model").textContent = [data.book, data.model].filter(Boolean).join(" · ");
+      data.turns.forEach((turn, index) => {
+        const reply = message("assistant", turn.answer, turn.facts, index, opened);
+        if (turn.reasoning) {
+          const more = document.createElement("details");
+          const summary = document.createElement("summary");
+          summary.textContent = "模型思考过程";
+          const text = document.createElement("p");
+          text.textContent = turn.reasoning;
+          more.append(summary, text);
+          reply.append(more);
+        }
+        const insert = document.createElement("button");
+        insert.type = "button";
+        insert.className = "secondary";
+        insert.textContent = "插入正文";
+        insert.onclick = () => vscode.postMessage({ type: "insert", turn: index });
+        reply.append(insert);
+        history.append(message("user", turn.question), reply);
+      });
+      if (data.pending) {
+        const partial = message("assistant", data.partial || "正在生成…");
+        partial.id = "partial";
+        history.append(message("user", data.pending), partial);
+      }
       if (!data.turns.length && !data.pending) {
         const empty = document.createElement("p");
         empty.id = "empty";

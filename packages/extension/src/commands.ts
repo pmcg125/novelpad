@@ -10,7 +10,8 @@ import { registerWordStats } from "./views/word-stats";
 import type { EntitiesProvider } from "./views/entities";
 import { chapterTemplate } from "./templates";
 import { availableChapterOrder, writeNewChapter } from "./chapter-files";
-import { createCharacter } from "./features/create-character";
+import type { Details } from "./views/details";
+import { bodyUri, BODY, failure, sameFile, openDocument } from "./features/manuscript";
 
 async function exists(uri: vscode.Uri): Promise<boolean> {
   try {
@@ -27,9 +28,13 @@ export function registerCommands(
   linter: Linter,
   chapters: ChaptersProvider,
   entities: EntitiesProvider,
+  details: Details,
 ): vscode.Disposable[] {
   const d: vscode.Disposable[] = [];
-  const cmd = (id: string, fn: (...a: any[]) => unknown) => d.push(vscode.commands.registerCommand(id, fn));
+  const cmd = (id: string, fn: (...a: any[]) => unknown) => d.push(vscode.commands.registerCommand(id, async (...args) => {
+    try { return await fn(...args); }
+    catch (e) { void vscode.window.showErrorMessage(failure(e)); }
+  }));
 
   cmd("novelpad.initProject", async () => {
     const picked = await vscode.window.showOpenDialog({ canSelectFiles: false, canSelectFolders: true, openLabel: "选择作品文件夹" });
@@ -59,6 +64,7 @@ export function registerCommands(
       return;
     }
     await store.refresh();
+    if (store.project) await vscode.commands.executeCommand("novelpad.studioHome.focus", { preserveFocus: true });
     chapters.refresh();
     entities.refresh();
   });
@@ -72,11 +78,12 @@ export function registerCommands(
     const dir = vscode.Uri.joinPath(root, project?.config.chaptersDir ?? "chapters");
     const order = await availableChapterOrder(dir.fsPath, Math.max(next, maxOrder + 1));
     const title = await vscode.window.showInputBox({ prompt: "章节标题", value: `第${order}章`, validateInput: (v) => (v.trim() ? undefined : "标题不能为空") });
-    if (!title) return;
+    if (!title?.trim()) return;
     const lastVolume = project?.chapters.find((c) => c.frontmatter.order === maxOrder)?.frontmatter.volume;
     const volume = await vscode.window.showInputBox({ prompt: "所属卷（可留空）", value: lastVolume ?? "" });
+    if (volume === undefined) return;
     const fileName = `${String(order).padStart(3, "0")}.md`;
-    const content = chapterTemplate({ order, title, volume: volume || undefined });
+    const content = chapterTemplate({ order, title: title.trim(), volume: volume.trim() || undefined });
     const uri = vscode.Uri.joinPath(dir, fileName);
     try {
       await writeNewChapter(uri.fsPath, content);
@@ -87,30 +94,28 @@ export function registerCommands(
       }
       throw error;
     }
-    const doc = await vscode.window.showTextDocument(uri);
-    const pos = new vscode.Position(doc.document.lineCount, 0);
-    doc.selection = new vscode.Selection(pos, pos);
+    await store.refresh();
+    await vscode.commands.executeCommand("novelpad.openChapter", { path: uri.fsPath });
   });
 
-  cmd("novelpad.newCharacter", async () => {
-    const root = store.root;
-    if (!root) return void vscode.window.showWarningMessage("请先打开一个作品");
-    await createCharacter(root);
+  cmd("novelpad.newCharacter", () => details.open({}));
+  cmd("novelpad.editChapter", (arg?: { resourceUri?: vscode.Uri }) => details.chapter(arg?.resourceUri?.fsPath));
+  cmd("novelpad.viewSource", async (arg?: { resourceUri?: vscode.Uri }) => {
+    const file = arg?.resourceUri?.fsPath ?? vscode.window.activeTextEditor?.document.uri.fsPath;
+    const project = store.project;
+    if (!file || !project || ![...project.chapters, ...project.entities].some(item => sameFile(item.path, file))) return;
+    const body = openDocument(file, BODY);
+    if (body?.isDirty && !await body.save()) return;
+    await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: false });
   });
 
   cmd("novelpad.openChapter", async (ch?: { path: string }) => {
-    if (!ch) return;
-    const uri = vscode.Uri.file(ch.path);
-    const isOpen = vscode.window.tabGroups.all.some((group) => group.tabs.some((tab) =>
-      tab.input instanceof vscode.TabInputText && tab.input.uri.toString() === uri.toString(),
-    ));
-    const editor = await vscode.window.showTextDocument(uri, { preview: false });
-    if (isOpen || !editor.selection.isEmpty || editor.document.offsetAt(editor.selection.active) !== 0) return;
-    const header = /^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)(?:[ \t]*\r?\n)*/.exec(editor.document.getText());
-    if (!header) return;
-    const body = editor.document.positionAt(header[0].length);
-    editor.selection = new vscode.Selection(body, body);
-    editor.revealRange(editor.selection, vscode.TextEditorRevealType.AtTop);
+    if (!ch?.path) return;
+    const chapter = store.project?.chapters.find(c => sameFile(c.path, ch.path));
+    if (!chapter) return void vscode.window.showWarningMessage("未能读取该章节，请检查文件位置或章节属性。");
+    const raw = openDocument(chapter.path, "file");
+    if (raw?.isDirty && !await raw.save()) return;
+    await vscode.window.showTextDocument(bodyUri(chapter.path), { preview: false });
   });
 
   cmd("novelpad.jumpChapter", async () => {
@@ -138,8 +143,11 @@ export function registerCommands(
   });
 
   cmd("novelpad.openEntity", async (e?: { path: string }) => {
-    if (!e) return;
-    await vscode.window.showTextDocument(vscode.Uri.file(e.path), { preview: false });
+    if (!e?.path) return;
+    const entity = store.project?.entities.find(item => sameFile(item.path, e.path));
+    if (!entity) return;
+    if (entity.kind === "character") return details.open({ character: entity });
+    await vscode.window.showTextDocument(vscode.Uri.file(entity.path), { preview: false });
   });
 
   cmd("novelpad.exportTxt", () => exportWith("txt"));
@@ -159,11 +167,24 @@ export function registerCommands(
       saveLabel: `导出 ${format.toUpperCase()}`,
     });
     if (!picked) return;
+    if (picked.scheme !== "file" || !picked.fsPath.toLowerCase().endsWith("." + ext)) {
+      return void vscode.window.showErrorMessage("请将导出文件保存为 ." + ext + " 格式，以免覆盖原稿。");
+    }
+    for (const doc of vscode.workspace.textDocuments) {
+      if (doc.isDirty && project.chapters.some(c => sameFile(c.path, doc.uri.fsPath)) && !await doc.save()) {
+        return void vscode.window.showErrorMessage("章节未保存，已停止导出。请先处理保存提示。");
+      }
+    }
+    await store.refresh();
+    const saved = store.project;
+    if (!saved || saved.root !== project.root || project.chapters.some(c => !saved.chapters.some(now => now.path === c.path))) {
+      return void vscode.window.showErrorMessage("作品或章节列表发生变化，请检查后重新导出。");
+    }
     await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(picked, ".."));
     if (format === "txt") {
-      await vscode.workspace.fs.writeFile(picked, Buffer.from("\uFEFF" + exportTxt(project, profile), "utf8"));
+      await vscode.workspace.fs.writeFile(picked, Buffer.from("\uFEFF" + exportTxt(saved, profile), "utf8"));
     } else {
-      const buf = await exportDocx(project, profile);
+      const buf = await exportDocx(saved, profile);
       await vscode.workspace.fs.writeFile(picked, buf);
     }
     const action = await vscode.window.showInformationMessage(`已导出 ${picked.fsPath}`, "打开文件", "打开所在文件夹");
